@@ -18,7 +18,7 @@ use tokio::{
 };
 use tokio_rustls::TlsConnector;
 
-use crate::{Error, Place, Result, Ssl, connection::expand, ssh::Tunnel};
+use crate::{Error, Place, Result, Ssl, Why, connection::expand, error::file_trouble, ssh::Tunnel};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -26,10 +26,18 @@ fn bad(path: &Path, why: impl ToString) -> Error {
     Error::BadFile(path.display().to_string(), why.to_string())
 }
 
+/// The same for a file that holds a certificate or a key.
+fn bad_pem(path: &Path, e: rustls::pki_types::pem::Error) -> Error {
+    match e {
+        rustls::pki_types::pem::Error::Io(e) => bad(path, file_trouble(&e)),
+        e => bad(path, e),
+    }
+}
+
 fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
     let list = CertificateDer::pem_file_iter(path)
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        .map_err(|e| bad(path, e))?;
+        .map_err(|e| bad_pem(path, e))?;
     if list.is_empty() { Err(bad(path, "there is no certificate in it")) } else { Ok(list) }
 }
 
@@ -58,7 +66,7 @@ pub(crate) fn config(ssl: &Ssl) -> Result<ClientConfig> {
                     &key,
                     "there is no private key in it, or the key has a passphrase, which isn't supported",
                 ),
-                e => bad(&key, e),
+                e => bad_pem(&key, e),
             })?;
             builder.with_client_auth_cert(certificates(&cert)?, secret).map_err(|e| bad(&cert, e))?
         }
@@ -97,11 +105,11 @@ pub(crate) async fn test(place: &Place, servers: &[(String, u16)], greeting: Gre
         match &tunnel {
             Some(tunnel) => greet(&tls, tunnel.reach(host, *port).await?, host, greeting).await?,
             None => {
-                let unreachable = |why: String| Error::Unreachable(format!("{host}:{port}"), why);
+                let unreachable = |why: Why| Error::Unreachable(format!("{host}:{port}"), why);
                 let stream = timeout(LIMIT, TcpStream::connect((host, *port)))
                     .await
-                    .map_err(|_| unreachable("it took too long to answer".into()))?
-                    .map_err(|e| unreachable(e.to_string()))?;
+                    .map_err(|_| unreachable(Why::Slow))?
+                    .map_err(|e| unreachable((&e).into()))?;
                 greet(&tls, stream, host, greeting).await?;
             }
         }
@@ -117,7 +125,8 @@ async fn greet(
 ) -> Result<()> {
     let refused = |e: std::io::Error| match e.get_ref().and_then(|c| c.downcast_ref::<rustls::Error>()) {
         Some(rustls::Error::InvalidCertificate(why)) => Error::NotTrusted(host.into(), why.to_string()),
-        _ => Error::SslRefused(host.into(), e.to_string()),
+        Some(why) => Error::SslRefused(host.into(), why.to_string()),
+        None => Error::SslRefused(host.into(), Why::from(&e).to_string()),
     };
     let slow = |_| Error::SslRefused(host.into(), "it took too long to answer".into());
     let name = ServerName::try_from(host.to_owned()).map_err(|e| Error::BadLink(e.to_string()))?;
@@ -150,7 +159,7 @@ async fn greet(
 /// MySQL speaks first and says whether it knows SSL. Then it wants to be asked.
 async fn ask_mysql(stream: &mut (impl AsyncRead + AsyncWrite + Unpin), host: &str) -> Result<()> {
     let refused = |why: String| Error::SslRefused(host.into(), why);
-    let failed = |e: std::io::Error| refused(e.to_string());
+    let failed = |e: std::io::Error| refused(Why::from(&e).to_string());
     // Three bytes of length and one that counts.
     let length = (stream.read_u32_le().await.map_err(failed)? & 0xff_ffff) as usize;
     if length > 10_000 {

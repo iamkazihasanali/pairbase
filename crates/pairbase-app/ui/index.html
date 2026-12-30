@@ -7,9 +7,12 @@
 </head><body class="setup">
 <header id="bar"></header>
 <nav id="side" aria-label="Databases"></nav>
+<div id="grip" role="separator" aria-orientation="vertical" aria-controls="side" aria-label="Width of the list" tabindex="0"></div>
 <main id="main" tabindex="-1"></main>
+<aside id="panel" aria-label="About this table" hidden><div id="pgrip" role="separator" aria-orientation="vertical" aria-controls="pane" aria-label="Width of the panel" tabindex="0"></div><section id="pane" aria-label="Properties"></section><div id="strip"></div></aside>
 <div id="toast" role="status"></div>
 <div id="tip" role="tooltip" hidden></div>
+<div id="ctx" class="pop" role="menu" tabindex="-1" hidden></div>
 <dialog id="sheet"></dialog>
 <dialog id="ask" aria-labelledby="askh"></dialog>
 <dialog id="cmd" aria-label="Command menu"><input type="text" id="cq" placeholder="Search or jump to" aria-label="Search or jump to" autocomplete="off"><div id="hits"></div></dialog>

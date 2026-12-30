@@ -5,8 +5,10 @@
 
 mod browse;
 mod connection;
+mod dump;
 mod error;
 mod journal;
+mod map;
 mod model;
 mod mongo;
 mod mysql;
@@ -19,8 +21,10 @@ mod words;
 
 pub use browse::{Cell, Count, Field, Look, Page, PageRow, Sort, TableInfo, Target};
 pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl, with_database};
-pub use error::{Error, Result};
+pub use dump::{About, ColumnInfo, Dumped, IndexInfo, Link};
+pub use error::{Error, Result, Tried, Why};
 pub use journal::{Entry, Journal, State, new_key};
+pub use map::{Map, MapColumn, MapLink, MapTable};
 pub use model::*;
 
 use mongo::Mongo;
@@ -104,7 +108,7 @@ impl Database {
             let mut db = match Self::open(&first).await {
                 Ok(db) => db,
                 // Only this database is off limits. A wrong password isn't tried again.
-                Err(e @ Error::NoPermission(_)) => {
+                Err(e @ (Error::NoPermission(_) | Error::NoSuchDatabase(_))) => {
                     refused.get_or_insert(e);
                     continue;
                 }
@@ -253,6 +257,45 @@ impl Database {
             Kind::Mysql(db) => db.query_value(sql, row, column).await,
             Kind::Sqlite(db) => db.query_value(sql, row, column).await,
             Kind::Mongo(_) => Err(Error::Unsupported("SQL".into(), "MongoDB doesn't use it".into())),
+        }
+    }
+
+    /// Facts about a table, or about the whole database without one.
+    pub async fn about(&mut self, table: Option<(Option<&str>, &str)>) -> Result<About> {
+        let name = table.map(|(_, name)| name);
+        match &mut self.0 {
+            Kind::Postgres(db) => db.about(table.map(|(s, t)| (s.unwrap_or("public"), t))).await,
+            Kind::Mysql(db) => db.about(name).await,
+            Kind::Sqlite(db) => db.about(name).await,
+            Kind::Mongo(db) => db.about(name).await,
+        }
+    }
+
+    /// Every table and how they link.
+    pub async fn map(&mut self) -> Result<Map> {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.map().await,
+            Kind::Mysql(db) => db.map().await,
+            Kind::Sqlite(db) => db.map().await,
+            Kind::Mongo(_) => {
+                Err(Error::Unsupported("A diagram".into(), "MongoDB doesn't link collections".into()))
+            }
+        }
+    }
+
+    /// Writes a table, or the whole database without one, as SQL that makes it
+    /// again. Everything is read as it was at one moment.
+    pub async fn dump(
+        &mut self,
+        table: Option<(Option<&str>, &str)>,
+        to: Box<dyn std::io::Write + Send>,
+    ) -> Result<Dumped> {
+        let (name, out) = (table.map(|(_, name)| name), dump::Out::new(Some(to)));
+        match &mut self.0 {
+            Kind::Postgres(db) => db.dump(table.map(|(s, t)| (s.unwrap_or("public"), t)), out).await,
+            Kind::Mysql(db) => db.dump(name, out).await,
+            Kind::Sqlite(db) => db.dump(name, out).await,
+            Kind::Mongo(_) => Err(Error::Unsupported("a dump".into(), "MongoDB doesn't use SQL".into())),
         }
     }
 

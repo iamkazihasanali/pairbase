@@ -400,3 +400,107 @@ async fn handles_many_rows() {
     let c = change(json!({"table": "many", "action": "delete", "filter": "all_rows"}));
     assert!(matches!(s.db.preview(c).await, Err(Error::TooManyRows(_))));
 }
+
+/// Dumps to a file and returns what was written.
+async fn dumped(db: &mut Database, table: Option<(Option<&str>, &str)>) -> (Dumped, String) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let done = db.dump(table, Box::new(file.reopen().unwrap())).await.unwrap();
+    (done, std::fs::read_to_string(file.path()).unwrap())
+}
+
+#[tokio::test]
+async fn a_dump_makes_the_same_file_again() {
+    let mut s = setup(
+        "CREATE TABLE \"my \"\"t\" (id INTEGER PRIMARY KEY AUTOINCREMENT, v, twice AS (id * 2) -- the end
+         );
+         CREATE TABLE plain (k TEXT PRIMARY KEY, n REAL) WITHOUT ROWID; CREATE INDEX by_v ON \"my \"\"t\" (v);
+         CREATE VIEW seen AS SELECT v FROM \"my \"\"t\"; CREATE VIRTUAL TABLE words USING fts5(w);
+         CREATE TRIGGER t AFTER INSERT ON plain BEGIN DELETE FROM plain WHERE k = 'gone'; END;
+         INSERT INTO \"my \"\"t\" (v) VALUES ('O''Neil' || char(10)), (x'00ff'), (0.1), (9e999), (NULL), (5),
+            ('a' || char(0) || 'b'), ('last'); DELETE FROM \"my \"\"t\" WHERE v = 'last';
+         INSERT INTO plain VALUES ('a', 1), ('b', 1.5); INSERT INTO words VALUES ('hello')",
+    )
+    .await;
+    let (done, sql) = dumped(&mut s.db, None).await;
+    assert_eq!((done.tables, done.rows), (2, 9));
+    assert_eq!(done.left, ["words (a virtual table)"]);
+    let mut copy = setup(&sql).await;
+    let all = |file: &File, sql: &str| -> Vec<String> {
+        let mut query = file.prepare(sql).unwrap();
+        let rows = query.query_map([], |r| Ok(format!("{:?} {:?}", r.get_ref(0)?, r.get_ref(1)?))).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    for sql in ["SELECT id, v FROM \"my \"\"t\"", "SELECT * FROM plain", "SELECT * FROM sqlite_sequence"] {
+        assert_eq!(all(&s.sql, sql), all(&copy.sql, sql), "{sql}");
+    }
+    assert_eq!(dumped(&mut copy.db, None).await.1, sql);
+    let (done, sql) = dumped(&mut s.db, Some((None, "plain"))).await;
+    assert!(done.tables == 1 && sql.contains("CREATE TRIGGER") && !sql.contains("by_v"));
+
+    let about = s.db.about(Some((None, "my \"t"))).await.unwrap();
+    assert!(about.sql.unwrap().contains("CREATE INDEX by_v"));
+    assert_eq!(s.db.about(None).await.unwrap().facts[0].0, "File");
+}
+
+#[tokio::test]
+async fn tells_how_a_table_is_built() {
+    let mut s = setup(
+        "CREATE TABLE pair (a, b, PRIMARY KEY (b, a));
+         CREATE TABLE node (id INTEGER PRIMARY KEY, up REFERENCES Node, a, b, name TEXT NOT NULL DEFAULT 'x',
+            loud AS (upper(name)), FOREIGN KEY (b, a) REFERENCES pair);
+         CREATE UNIQUE INDEX one_name ON node (lower(name), a) WHERE a > 0; CREATE VIEW seen AS SELECT id FROM node",
+    )
+    .await;
+    let node = s.db.about(Some((None, "node"))).await.unwrap();
+    let names = |l: &[&str]| l.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+    let column = |name: &str| node.columns.iter().find(|c| c.name == name).unwrap();
+    assert!(column("id").key && column("id").counts);
+    assert_eq!((column("name").default.as_deref(), column("name").can_be_empty), (Some("'x'"), false));
+    assert!(column("loud").computed.is_some() && column("a").computed.is_none());
+    assert_eq!(node.indexes.len(), 1);
+    assert_eq!(node.indexes[0].columns, ["(calculated)", "a"]);
+    assert!(node.indexes[0].unique && node.indexes[0].only.is_some());
+    let links: Vec<_> = node
+        .links
+        .iter()
+        .map(|l| (l.incoming, l.table.to_lowercase(), l.columns.clone(), l.theirs.clone()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (false, "node".into(), names(&["up"]), names(&["id"])),
+            (false, "pair".into(), names(&["b", "a"]), names(&["b", "a"])),
+            (true, "node".into(), names(&["id"]), names(&["up"])),
+        ]
+    );
+    assert!(s.db.about(Some((None, "pair"))).await.unwrap().indexes[0].primary);
+    let seen = s.db.about(Some((None, "seen"))).await.unwrap();
+    assert!(seen.columns.len() == 1 && seen.indexes.is_empty() && seen.links.is_empty());
+
+    // A view of a table that is gone doesn't get in the way.
+    s.sql
+        .execute_batch("CREATE TABLE gone (a); CREATE VIEW lost AS SELECT a FROM gone; DROP TABLE gone")
+        .unwrap();
+    let map = s.db.map().await.unwrap();
+    let (tables, mut links) = drawn(&map);
+    links.sort();
+    assert_eq!(tables, ["lost ", "node id*,up,a,b,name,loud", "pair a*,b*", "seen id"]);
+    assert_eq!(links, ["node.b,a pair.b,a", "node.up node.id"]);
+}
+
+/// Tables with their columns, a star after those of the key, and links.
+fn drawn(map: &pairbase_core::Map) -> (Vec<String>, Vec<String>) {
+    let columns = |t: &pairbase_core::MapTable| -> Vec<_> {
+        t.columns.iter().map(|c| format!("{}{}", c.name, if c.key { "*" } else { "" })).collect()
+    };
+    let name = |i: usize| map.tables[i].name.to_lowercase();
+    (
+        map.tables.iter().map(|t| format!("{} {}", t.name, columns(t).join(","))).collect(),
+        map.links
+            .iter()
+            .map(|l| {
+                format!("{}.{} {}.{}", name(l.from), l.columns.join(","), name(l.to), l.theirs.join(","))
+            })
+            .collect(),
+    )
+}

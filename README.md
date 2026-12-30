@@ -14,12 +14,15 @@ The database app for you and your AI. Open source, and in early development: the
 
 - **Dashboard.** Opens first. It shows your databases, changes from AI tools that wait for your approval, and recent changes you can undo.
 
-- **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter the details one by one" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. AI tools still only reach the database the connection starts with. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
+- **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter the details one by one" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. They start closed, and each is read only when you open it. AI tools still only reach the database the connection starts with. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
 - **Browse.** Search all columns, filter with one or more conditions, sort by one or more columns, hide columns, and follow a link to the row it points to. The first 200 rows load at once, and more when you scroll to the end, up to 10,000. You can choose how many to load at a time.
+- **Properties.** The button on the right edge opens a panel about the table on screen: size, columns with their defaults and comments, links to and from other tables, indexes, and the SQL that makes it (all but MongoDB, which shows the fields of recent documents). It only reads, and only while it is open. Drag its edge to change the width.
+- **Diagram** (all but MongoDB). The second button on the right edge draws the table on screen and the ones it links with. "Diagram" in the list draws the whole database. Drag to move, pinch or Ctrl-scroll to zoom, point at a table to bring out its links, and click it to open it.
 - **Change.** Double-click a value, add a row, or choose rows to delete. Nothing is saved until you have reviewed it, and "Changes" can undo it, with the same connection that made it. Closing the window with unsaved edits asks first.
 - **SQL query** (all but MongoDB). Only reads: the database itself refuses changes from there. `EXPLAIN` works too, and `SHOW` where the database has it. Open a value to see all of it.
 - **Lost connections.** Pairbase checks that a connection still answers before using it, and connects again if it doesn't. Anything slow has a Stop button, and a new search stops the one before it.
 - **Save as CSV or JSON.** Up to 10,000 rows for one file.
+- **Right-click** a table or database in the list. Refresh it, copy its name, see its properties, or save it as SQL with every row (all but MongoDB). Import a CSV or JSON file into a table (MongoDB takes only JSON), or truncate it: up to 10,000 rows, and both are reviewed first and can be undone. The SQL file leaves out functions, triggers and access rights; for SQLite it only leaves out virtual tables.
 
 Passwords are kept in the Mac's keychain, or not at all if you turn off "Remember passwords". The list of connections has no passwords in it. After a rebuild, macOS may ask again whether Pairbase can use the keychain.
 
@@ -43,7 +46,7 @@ What this can't promise:
 
 - **This computer.** Directly.
 - **Online.** Always with SSL. The server's certificate is checked against the public authorities or your own CA file. "Encrypt only" skips that check. Client certificates work too. SSL can also be tested on its own, without signing in to the database.
-- **Behind SSH.** Signs in with a key file, a password or the SSH agent, through one jump server if needed. SSL can be added on top.
+- **Behind SSH.** Signs in with a key file, a password or the SSH agent, through one jump server if needed. SSL is off unless you turn it on in the SSL tab.
 
 The first time Pairbase sees an SSH server, it stops and gives you the server's fingerprint to approve. After that it relies on `known_hosts`, like `ssh` does.
 

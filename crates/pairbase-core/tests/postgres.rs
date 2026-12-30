@@ -672,3 +672,149 @@ async fn a_busy_connection_can_be_stopped() {
     assert!(matches!(done, Err(Error::Stopped)) && started.elapsed().as_secs() < 3);
     assert_eq!(s.db.query("SELECT 1", false).await.unwrap().rows.len(), 1);
 }
+
+/// Dumps to a file and returns what was written.
+async fn dumped(db: &mut Database, table: Option<(Option<&str>, &str)>) -> (Dumped, String) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let done = db.dump(table, Box::new(file.reopen().unwrap())).await.unwrap();
+    (done, std::fs::read_to_string(file.path()).unwrap())
+}
+
+#[tokio::test]
+async fn a_dump_makes_the_same_database_again() {
+    let mut s = setup(
+        r#"CREATE SCHEMA "my shop"; CREATE TYPE mood AS ENUM ('ok', 'it''s bad');
+        CREATE SEQUENCE loose START 7;
+        CREATE TABLE people (id serial PRIMARY KEY, "full name" varchar(40) COLLATE "C" NOT NULL, m mood DEFAULT 'ok',
+            tags text[], data jsonb, raw bytea, big numeric(30,10), f float8, at timestamptz DEFAULT now(),
+            twice int GENERATED ALWAYS AS (length("full name") * 2) STORED, CHECK (f <> 5));
+        CREATE UNIQUE INDEX by_name ON people (lower("full name")) WHERE id > 0;
+        CREATE TABLE "my shop"."or""ders" (id int GENERATED ALWAYS AS IDENTITY (INCREMENT BY 5) PRIMARY KEY,
+            who int REFERENCES people ON DELETE CASCADE, n int DEFAULT nextval('loose'));
+        CREATE TABLE parts (id int, k text, PRIMARY KEY (id)) PARTITION BY RANGE (id);
+        CREATE TABLE parts_a PARTITION OF parts FOR VALUES FROM (0) TO (10);
+        CREATE TABLE parts_b PARTITION OF parts DEFAULT;
+        CREATE TABLE base (a int); CREATE TABLE child (b int) INHERITS (base); CREATE TABLE nothing ();
+        CREATE VIEW named AS SELECT id, "full name" FROM people;
+        CREATE MATERIALIZED VIEW counted AS SELECT count(*) AS n FROM named; CREATE INDEX ON counted (n);
+        INSERT INTO people ("full name", tags, data, raw, big, f, at) VALUES
+            (E'O''Neil \\ \n; DROP', '{a,"b c",NULL}', '{"a": "\\"}', '\x00ff', 12345678901234567890.0123456789, 0.1, '2024-01-02 03:04:05.678901+05'),
+            ('', NULL, 'null', '', 'NaN', 'Infinity', '-infinity');
+        DELETE FROM people WHERE "full name" = ''; INSERT INTO people ("full name") SELECT 'p' || g FROM generate_series(1, 250) g;
+        INSERT INTO "my shop"."or""ders" (who) VALUES (1), (3); INSERT INTO parts VALUES (1, 'x'), (50, 'y');
+        INSERT INTO base VALUES (1); INSERT INTO child VALUES (2, 3); REFRESH MATERIALIZED VIEW counted"#,
+    )
+    .await;
+    let (done, sql) = dumped(&mut s.db, None).await;
+    assert_eq!((done.rows, done.left.len()), (257, 0), "{done:?}");
+    let mut copy = setup(&sql).await;
+    copy.sql.batch_execute("RESET search_path; RESET timezone").await.unwrap();
+    for table in
+        ["people", r#""my shop"."or""ders""#, "parts_a", "parts_b", "ONLY base", "child", "named", "counted"]
+    {
+        assert_eq!(s.dump(table).await, copy.dump(table).await, "{table}");
+    }
+    // The structure is the same as well, and so is where numbers go on.
+    let again = dumped(&mut copy.db, None).await.1;
+    let sorted = |sql: &str| {
+        let mut lines: Vec<_> = sql.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&sql), sorted(&again));
+    let next = r#"INSERT INTO "my shop"."or""ders" (who) VALUES (1) RETURNING id, n"#;
+    let row = copy.sql.query_one(next, &[]).await.unwrap();
+    assert_eq!((row.get::<_, i32>(0), row.get::<_, i32>(1)), (11, 9));
+
+    // One table stands on its own, even if what it points to is missing.
+    let (done, sql) = dumped(&mut s.db, Some((Some("my shop"), "or\"ders"))).await;
+    assert_eq!((done.tables, done.rows), (1, 2));
+    let alone = setup("").await;
+    assert!(alone.sql.batch_execute(&sql).await.is_err());
+    assert_eq!(alone.dump(r#""my shop"."or""ders""#).await, s.dump(r#""my shop"."or""ders""#).await);
+
+    let about = s.db.about(Some((None, "people"))).await.unwrap();
+    assert!(about.sql.unwrap().contains("CREATE TABLE \"public\".\"people\""));
+    assert!(about.facts.iter().any(|(k, _)| k == "Size of the rows"));
+    assert!(s.db.about(None).await.unwrap().facts[0].1.starts_with("PostgreSQL"));
+    assert!(s.db.about(Some((None, "nope"))).await.is_err());
+}
+
+#[tokio::test]
+async fn tells_how_a_table_is_built() {
+    let mut s = setup(
+        r#"CREATE TABLE pair (a int, b int, PRIMARY KEY (b, a));
+        CREATE TABLE node (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, up int REFERENCES node, a int, b int,
+            name text NOT NULL DEFAULT 'x', loud text GENERATED ALWAYS AS (upper(name)) STORED,
+            FOREIGN KEY (a, b) REFERENCES pair (a, b));
+        CREATE UNIQUE INDEX one_name ON node (lower(name), a) WHERE a > 0;
+        COMMENT ON COLUMN node.name IS 'What it''s called'; CREATE VIEW seen AS SELECT id FROM node;
+        CREATE TABLE parts (id int, node int REFERENCES node) PARTITION BY RANGE (id);
+        CREATE TABLE parts_a PARTITION OF parts FOR VALUES FROM (0) TO (10)"#,
+    )
+    .await;
+    // All tables are empty, which makes no difference.
+    let node = s.db.about(Some((None, "node"))).await.unwrap();
+    let names = |l: &[&str]| l.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+    let columns: Vec<_> = node.columns.iter().map(|c| &*c.name).collect();
+    assert_eq!(columns, ["id", "up", "a", "b", "name", "loud"]);
+    let (id, name, loud) = (&node.columns[0], &node.columns[4], &node.columns[5]);
+    assert!(id.key && id.counts && !id.can_be_empty && id.default.is_none());
+    assert_eq!((name.default.as_deref(), name.can_be_empty), (Some("'x'::text"), false));
+    assert_eq!(name.comment.as_deref(), Some("What it's called"));
+    assert_eq!((loud.computed.as_deref(), &loud.default), (Some("upper(name)"), &None));
+    assert!(node.indexes[0].primary && node.indexes[0].only.is_none());
+    let by_name = &node.indexes[1];
+    assert_eq!((by_name.columns.clone(), by_name.unique), (names(&["lower(name)", "a"]), true));
+    assert_eq!(by_name.only.as_deref(), Some("(a > 0)"));
+    let links: Vec<_> =
+        node.links.iter().map(|l| (l.incoming, &*l.table, l.columns.clone(), l.theirs.clone())).collect();
+    assert_eq!(
+        links,
+        [
+            (false, "node", names(&["up"]), names(&["id"])),
+            (false, "pair", names(&["a", "b"]), names(&["a", "b"])),
+            (true, "node", names(&["id"]), names(&["up"])),
+            (true, "parts", names(&["id"]), names(&["node"])),
+        ]
+    );
+    let pair = s.db.about(Some((None, "pair"))).await.unwrap();
+    assert_eq!(pair.indexes[0].columns, ["b", "a"]);
+    let seen = s.db.about(Some((None, "seen"))).await.unwrap();
+    assert!(seen.columns.len() == 1 && seen.indexes.is_empty() && seen.links.is_empty());
+
+    let map = s.db.map().await.unwrap();
+    let (tables, mut links) = drawn(&map);
+    links.sort();
+    assert_eq!(tables, ["node id*,up,a,b,name,loud", "pair a*,b*", "parts id,node", "seen id"]);
+    assert_eq!(links, ["node.a,b pair.a,b", "node.up node.id", "parts.node node.id"]);
+    assert!(map.tables[3].view && map.tables[0].columns[0].kind == "integer");
+}
+
+/// Tables with their columns, a star after those of the key, and links.
+fn drawn(map: &pairbase_core::Map) -> (Vec<String>, Vec<String>) {
+    let columns = |t: &pairbase_core::MapTable| -> Vec<_> {
+        t.columns.iter().map(|c| format!("{}{}", c.name, if c.key { "*" } else { "" })).collect()
+    };
+    let name = |i: usize| map.tables[i].name.to_lowercase();
+    (
+        map.tables.iter().map(|t| format!("{} {}", t.name, columns(t).join(","))).collect(),
+        map.links
+            .iter()
+            .map(|l| {
+                format!("{}.{} {}.{}", name(l.from), l.columns.join(","), name(l.to), l.theirs.join(","))
+            })
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn a_dump_says_what_it_leaves_out() {
+    let s = setup("CREATE TABLE a (id int); CREATE TABLE secret (id int)").await;
+    let name: String = s.sql.query_one("SELECT current_database()::text", &[]).await.unwrap().get(0);
+    s.sql.batch_execute(&format!("CREATE USER u{name}; GRANT SELECT ON a TO u{name}")).await.unwrap();
+    let server = std::env::var("PAIRBASE_TEST_POSTGRES").unwrap();
+    let url = server.replace("pairbase@", &format!("u{name}@")) + "/" + &name;
+    let done = dumped(&mut Database::connect(&url).await.unwrap(), None).await.0;
+    assert_eq!((done.tables, done.left), (1, vec!["public.secret (no permission to read it)".to_owned()]));
+}

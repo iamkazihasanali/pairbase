@@ -1,3 +1,7 @@
+mod details;
+mod dump;
+mod map;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
@@ -17,7 +21,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::{
     Action, Cell, Change, Condition, Connection, Count, Entry, Error, Field, Filter, Image, Journal, Look,
-    MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State, TableInfo, Target, Test,
+    MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State, TableInfo, Target, Test, Why,
     browse::{MAX_COUNT, MAX_RESULT, SHOWN},
     model::{expect_unchanged, text},
     rows,
@@ -114,7 +118,7 @@ impl Postgres {
                 if config.get_ssl_mode() == SslMode::Require {
                     return Err(Error::BadLink("it asks for SSL, so choose Online instead".into()));
                 }
-                let (client, connection) = in_time(config.connect(NoTls)).await?.map_err(explain)?;
+                let (client, connection) = dial(config.connect(NoTls), &host, port).await?;
                 tokio::spawn(connection);
                 (client, format!("postgres://{host}:{port}/{name}"), None, None)
             }
@@ -122,9 +126,8 @@ impl Postgres {
                 let host = one_host(&config)?;
                 let tls = checked(ssl)?;
                 config.ssl_mode(SslMode::Require);
-                let (client, connection) = in_time(config.connect(MakeRustlsConnect::new(tls.clone())))
-                    .await?
-                    .map_err(|e| untrusted(e, &host))?;
+                let (client, connection) =
+                    dial(config.connect(MakeRustlsConnect::new(tls.clone())), &host, port).await?;
                 tokio::spawn(connection);
                 (client, format!("postgres://{host}:{port}/{name}"), Some(tls), None)
             }
@@ -140,14 +143,12 @@ impl Postgres {
                     config.ssl_mode(SslMode::Require);
                     let mut tls = MakeRustlsConnect::new(tls);
                     let Ok(tls) = MakeTlsConnect::<ChannelStream<Msg>>::make_tls_connect(&mut tls, &host);
-                    let (client, connection) =
-                        in_time(config.connect_raw(stream, tls)).await?.map_err(|e| untrusted(e, &host))?;
+                    let (client, connection) = dial(config.connect_raw(stream, tls), &host, port).await?;
                     tokio::spawn(connection);
                     client
                 } else {
                     config.ssl_mode(SslMode::Disable);
-                    let (client, connection) =
-                        in_time(config.connect_raw(stream, NoTls)).await?.map_err(explain)?;
+                    let (client, connection) = dial(config.connect_raw(stream, NoTls), &host, port).await?;
                     tokio::spawn(connection);
                     client
                 };
@@ -1098,7 +1099,10 @@ fn read_link(link: &str) -> Result<(Config, bool)> {
         }
     }
     let link = if kept.is_empty() { start.to_owned() } else { format!("{start}?{}", kept.join("&")) };
-    Ok((link.parse().map_err(explain)?, must_check))
+    let config = link.parse().map_err(|e: tokio_postgres::Error| {
+        Error::BadLink(std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string))
+    })?;
+    Ok((config, must_check))
 }
 
 /// Compares plain text, so `%` and `_` have no special meaning.
@@ -1145,28 +1149,52 @@ fn one_host(config: &Config) -> Result<String> {
 }
 
 async fn in_time<T>(work: impl Future<Output = T>) -> Result<T> {
-    // The driver's own limit covers only part of the connection.
     tokio::time::timeout(LIMIT * 2, work)
         .await
         .map_err(|_| Error::Database("the database took too long to answer".into()))
 }
 
-/// While connecting, the driver keeps the useful part of an error one level down.
-fn explain(e: tokio_postgres::Error) -> Error {
-    match (e.as_db_error(), std::error::Error::source(&e)) {
-        (None, Some(cause)) => Error::Database(format!("{e}: {cause}")),
-        _ => e.into(),
+/// Connects, and says what is wrong if that fails.
+async fn dial<T>(
+    work: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    host: &str,
+    port: u16,
+) -> Result<T> {
+    // The driver's own limit covers only part of the connection.
+    match tokio::time::timeout(LIMIT * 2, work).await {
+        Ok(done) => done.map_err(|e| explain(e, host, port)),
+        Err(_) => Err(Error::Unreachable(format!("{host}:{port}"), Why::Slow)),
     }
 }
 
-fn untrusted(e: tokio_postgres::Error, host: &str) -> Error {
-    let cause = std::error::Error::source(&e)
-        .and_then(|c| c.downcast_ref::<std::io::Error>())
-        .and_then(|c| c.get_ref())
-        .and_then(|c| c.downcast_ref::<rustls::Error>());
-    match cause {
-        Some(rustls::Error::InvalidCertificate(why)) => Error::NotTrusted(host.into(), why.to_string()),
-        _ => explain(e),
+/// While connecting, the driver keeps the useful part of an error one level down.
+fn explain(e: tokio_postgres::Error, host: &str, port: u16) -> Error {
+    let unreachable = |why| Error::Unreachable(format!("{host}:{port}"), why);
+    if e.as_db_error().is_some() {
+        return e.into();
+    }
+    if e.is_closed() {
+        return unreachable(Why::HungUp);
+    }
+    let Some(cause) = std::error::Error::source(&e) else {
+        // It has no name for this, only this text.
+        return if e.to_string() == "unexpected message from server" {
+            unreachable(Why::Strange)
+        } else {
+            e.into()
+        };
+    };
+    if let Some(cause) = cause.downcast_ref::<std::io::Error>() {
+        return match cause.get_ref().and_then(|c| c.downcast_ref::<rustls::Error>()) {
+            Some(rustls::Error::InvalidCertificate(why)) => Error::NotTrusted(host.into(), why.to_string()),
+            Some(why) => Error::SslRefused(host.into(), why.to_string()),
+            None => unreachable(cause.into()),
+        };
+    }
+    match cause.to_string().as_str() {
+        "password missing" => Error::SignInRefused("it wants a password, and none was given".into()),
+        "server does not support TLS" => Error::NoSsl(host.into()),
+        why => Error::Database(format!("{e}: {why}")),
     }
 }
 

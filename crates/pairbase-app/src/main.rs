@@ -18,7 +18,7 @@ use std::{
     },
 };
 
-use app::{App, Asked, Problem, Vault, What};
+use app::{App, Asked, Named, Problem, Vault, What};
 use serde_json::Value;
 use tauri::{
     AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent,
@@ -166,6 +166,37 @@ async fn export(
     started(&app)?.export(&id, what, csv, &path).await.map(Some)
 }
 
+/// Lets the person choose a file and shows what adding its rows would do.
+#[tauri::command]
+async fn import(
+    window: tauri::Window,
+    app: State<'_, Started>,
+    id: String,
+    table: Named,
+) -> Result<Option<Value>, Problem> {
+    let kinds = ["csv", "tsv", "txt", "json", "ndjson", "jsonl"];
+    let dialog = window.dialog().file().set_parent(&window).add_filter("CSV or JSON", &kinds);
+    let Some(path) = dialog.blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    started(&app)?.import(id, table, &path).await.map(Some)
+}
+
+/// Writes a table or a whole database to a file as SQL. `job` can stop it.
+#[tauri::command]
+async fn dump(
+    window: tauri::Window,
+    app: State<'_, Started>,
+    id: String,
+    table: Option<Named>,
+    name: String,
+    job: u64,
+) -> Result<Option<Value>, Problem> {
+    let name = name.replace(['/', '\\'], "-");
+    let dialog = window.dialog().file().set_parent(&window);
+    let dialog = dialog.set_file_name(format!("{name}.sql")).add_filter("SQL", &["sql"]);
+    let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    started(&app)?.dump(&id, table, job, &path).await.map(Some)
+}
+
 /// Tells the page that something about AI tools changed. If the person has to
 /// decide, the window comes to the front.
 fn ring(app: &AppHandle, person: bool, saved: Option<serde_json::Value>) {
@@ -228,6 +259,8 @@ fn main() {
             run,
             pick_file,
             export,
+            import,
+            dump,
             unsaved,
             update::update_check,
             update::update_install

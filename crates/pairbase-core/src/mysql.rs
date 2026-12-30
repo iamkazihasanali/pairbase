@@ -1,5 +1,9 @@
 //! MySQL and MariaDB.
 
+mod details;
+mod dump;
+mod map;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -14,7 +18,7 @@ use serde_json::Value;
 
 use crate::{
     Action, Cell, Change, Condition, Connection, Count, Entry, Error, Field, Filter, Image, Journal, Look,
-    MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State, TableInfo, Target, Test,
+    MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State, TableInfo, Target, Test, Why,
     browse::{MAX_COUNT, MAX_RESULT, SHOWN},
     connection::{decode, expand},
     model::{expect_unchanged, hex, text, unhex},
@@ -68,16 +72,36 @@ impl Route {
             let local = tunnel.one_guest(host, *port).await?;
             opts = OptsBuilder::from_opts(opts).ip_or_hostname("127.0.0.1").tcp_port(local).into();
         }
-        in_time(Conn::new(opts)).await?.map_err(|e| self.explain(e))
+        match tokio::time::timeout(LIMIT, Conn::new(opts)).await {
+            Ok(done) => done.map_err(|e| self.explain(e)),
+            Err(_) => Err(self.unreachable(Why::Slow)),
+        }
+    }
+
+    /// The server as the person knows it, not our end of the tunnel.
+    fn place(&self) -> (&str, u16) {
+        match &self.tunnel {
+            Some((_, host, port)) => (host.as_str(), *port),
+            None => (self.opts.ip_or_hostname(), self.opts.tcp_port()),
+        }
+    }
+
+    fn unreachable(&self, why: Why) -> Error {
+        let (host, port) = self.place();
+        Error::Unreachable(format!("{host}:{port}"), why)
     }
 
     fn explain(&self, e: mysql_async::Error) -> Error {
         use mysql_async::{DriverError, IoError};
-        let (host, port) = match &self.tunnel {
-            Some((_, host, port)) => (host.as_str(), *port),
-            None => (self.opts.ip_or_hostname(), self.opts.tcp_port()),
-        };
+        let (host, _) = self.place();
         match e {
+            mysql_async::Error::Driver(DriverError::ConnectionClosed) => self.unreachable(Why::HungUp),
+            mysql_async::Error::Driver(
+                DriverError::UnexpectedPacket { .. }
+                | DriverError::PacketOutOfOrder
+                | DriverError::PacketTooLarge
+                | DriverError::CantParseServerVersion { .. },
+            ) => self.unreachable(Why::Strange),
             mysql_async::Error::Driver(DriverError::NoClientSslFlagFromServer) => Error::NoSsl(host.into()),
             mysql_async::Error::Io(IoError::Io(e)) => {
                 match e.get_ref().and_then(|c| c.downcast_ref::<rustls::Error>()) {
@@ -85,7 +109,7 @@ impl Route {
                         Error::NotTrusted(host.into(), why.to_string())
                     }
                     Some(why) => Error::SslRefused(host.into(), why.to_string()),
-                    None => Error::Unreachable(format!("{host}:{port}"), e.to_string()),
+                    None => self.unreachable((&e).into()),
                 }
             }
             e => e.into(),
@@ -124,7 +148,7 @@ impl From<mysql_async::Error> for Error {
             mysql_async::Error::Server(e) => e,
             // MySQL also asks for one of these at random if there is no such user.
             mysql_async::Error::Driver(mysql_async::DriverError::UnknownAuthPlugin { name }) => {
-                return Self::Database(format!(
+                return Self::SignInRefused(format!(
                     "access denied: this user doesn't exist, or signs in with {name}, which Pairbase doesn't know"
                 ));
             }
@@ -133,6 +157,12 @@ impl From<mysql_async::Error> for Error {
         match e.code {
             // KILL QUERY, and the time limits of MySQL and MariaDB.
             1317 | 3024 | 1969 => Self::Stopped,
+            1045 | 1698 => Self::SignInRefused(e.message),
+            1049 => Self::NoSuchDatabase(e.message),
+            1129 | 1130 => Self::AddressRefused(e.message),
+            1040 | 1203 | 1226 => Self::Full(e.message),
+            1053 => Self::NotReady(e.message),
+            3159 => Self::SslNeeded,
             1044 | 1142 | 1143 | 1227 | 1370 => Self::NoPermission(e.message),
             // The message has the row's value in it.
             1062 | 1586 => Self::Database("a row with the same unique value already exists".into()),

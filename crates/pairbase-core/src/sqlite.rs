@@ -1,6 +1,10 @@
 //! SQLite: a file on this computer, read and written by the library inside
 //! Pairbase. There is no server.
 
+mod details;
+mod dump;
+mod map;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::Metadata,
@@ -24,6 +28,7 @@ use crate::{
     MAX_ROWS, Page, PageRow, Place, Result, RowChange, State, Stored, TableInfo, Target, Test,
     browse::{MAX_COUNT, MAX_RESULT, SHOWN},
     connection::{decode, encode, expand},
+    error::file_trouble,
     model::{expect_unchanged, hex, text, unhex},
     rows,
     words::{one_query, words},
@@ -67,6 +72,9 @@ impl From<rusqlite::Error> for Error {
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
                 Self::Database("another program is using this file right now; try again in a moment".into())
             }
+            Some(ErrorCode::CannotOpen | ErrorCode::PermissionDenied) => {
+                Self::NoPermission("this file can't be opened for writing".into())
+            }
             Some(ErrorCode::ReadOnly) => Self::NoPermission("this file can only be read".into()),
             Some(ErrorCode::NotADatabase) => {
                 Self::Database("this file isn't a SQLite database, or it is encrypted".into())
@@ -99,8 +107,8 @@ impl Sqlite {
         if !path.is_absolute() {
             return Err(Error::BadLink("the path of the file has to be complete".into()));
         }
-        let path = path.canonicalize().map_err(|e| bad(e.to_string()))?;
-        let file = path.metadata().map_err(|e| bad(e.to_string()))?;
+        let path = path.canonicalize().map_err(|e| bad(file_trouble(&e)))?;
+        let file = path.metadata().map_err(|e| bad(file_trouble(&e)))?;
         if !file.is_file() {
             return Err(bad("it is not a file".into()));
         }

@@ -640,3 +640,111 @@ async fn lists_databases_and_opens_one_without_a_name() {
     assert!(!link.ends_with("/information_schema"), "{link}");
     db.tables().await.unwrap();
 }
+
+/// Dumps to a file and returns what was written.
+async fn dumped(db: &mut Database, table: Option<(Option<&str>, &str)>) -> (Dumped, String) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let done = db.dump(table, Box::new(file.reopen().unwrap())).await.unwrap();
+    (done, std::fs::read_to_string(file.path()).unwrap())
+}
+
+#[tokio::test]
+async fn a_dump_makes_the_same_database_again() {
+    let mut s = setup(&[
+        "CREATE TABLE `b``ase` (id INT PRIMARY KEY)",
+        "CREATE TABLE a (id INT AUTO_INCREMENT PRIMARY KEY, t TEXT, v VARCHAR(20) CHARACTER SET latin1, b BLOB,
+            bits BIT(12), f FLOAT, d DOUBLE, n DECIMAL(30,10), j JSON, at TIMESTAMP(6) NULL, day DATE, yes BOOL,
+            e ENUM('x','it''s'), p POINT, twice INT AS (made * 2) STORED, who INT, made INT DEFAULT 4,
+            FOREIGN KEY (who) REFERENCES `b``ase` (id), KEY by_v (v))",
+        "INSERT INTO `b``ase` VALUES (0), (1)",
+        r#"INSERT INTO a (t, v, b, bits, f, d, n, j, at, day, yes, e, p, who) VALUES
+            ('O''Neil \\ \n; 😀 "q"', 'é', x'00ff27', b'100000000001', 16777217.3, 0.1, 12345678901234567890.0123456789,
+             '{"a": "\\"\\\\"}', '2024-01-02 03:04:05.678901', '2024-02-29', TRUE, 'it''s', POINT(1.5, 2), 0),
+            (NULL, '', '', NULL, 0.1, 1e300, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"#,
+    ])
+    .await;
+    // The view that others need sorts last.
+    s.run("CREATE OR REPLACE VIEW z_second AS SELECT id FROM a").await;
+    s.run("CREATE OR REPLACE VIEW a_first AS SELECT id FROM z_second").await;
+    s.run("INSERT INTO a (t) SELECT CONCAT('p', a.id, b.id) FROM a, `b``ase` b").await;
+    let (done, sql) = dumped(&mut s.db, None).await;
+    assert_eq!((done.tables, done.rows), (2, 8), "{done:?}");
+    assert!(!sql.contains("DEFINER="));
+    let mut copy = setup(&[&sql]).await;
+    for table in ["a", "`b``ase`", "a_first", "z_second"] {
+        assert_eq!(s.dump(table).await, copy.dump(table).await, "{table}");
+    }
+    let again = dumped(&mut copy.db, None).await.1;
+    assert_eq!(sql, again);
+    let (done, _) = dumped(&mut s.db, Some((None, "b`ase"))).await;
+    assert_eq!((done.tables, done.rows), (1, 2));
+
+    let about = s.db.about(Some((None, "a"))).await.unwrap();
+    assert!(about.sql.unwrap().starts_with("CREATE TABLE `a`"));
+    assert!(about.facts.contains(&("Engine".into(), "InnoDB".into())));
+    assert!(s.db.about(Some((None, "a_first"))).await.unwrap().sql.unwrap().contains("VIEW"));
+    assert_eq!(s.db.about(None).await.unwrap().facts[0].0, "Server");
+}
+
+#[tokio::test]
+async fn tells_how_a_table_is_built() {
+    let mut s = setup(&[
+        "CREATE TABLE pair (a int, b int, PRIMARY KEY (b, a))",
+        "CREATE TABLE node (id int AUTO_INCREMENT PRIMARY KEY, up int, a int, b int,
+            name varchar(20) NOT NULL DEFAULT '' COMMENT 'What it''s called', n int DEFAULT 5,
+            twice int GENERATED ALWAYS AS (n * 2) STORED, UNIQUE KEY one_name (name, a),
+            FOREIGN KEY (up) REFERENCES node (id), FOREIGN KEY (b, a) REFERENCES pair (b, a))",
+        "CREATE VIEW seen AS SELECT id FROM node",
+    ])
+    .await;
+    let node = s.db.about(Some((None, "node"))).await.unwrap();
+    let names = |l: &[&str]| l.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+    let column = |name: &str| node.columns.iter().find(|c| c.name == name).unwrap();
+    assert!(column("id").key && column("id").counts && !column("id").can_be_empty);
+    assert_eq!(column("name").default.as_deref(), Some("''"));
+    assert_eq!(column("name").comment.as_deref(), Some("What it's called"));
+    assert_eq!((column("n").default.as_deref(), &column("up").default), (Some("5"), &None));
+    assert!(column("twice").computed.as_ref().is_some_and(|c| c.contains('2')));
+    assert!(node.indexes[0].primary);
+    let by_name = node.indexes.iter().find(|i| i.name == "one_name").unwrap();
+    assert_eq!((by_name.columns.clone(), by_name.unique), (names(&["name", "a"]), true));
+    let links: Vec<_> = node
+        .links
+        .iter()
+        .map(|l| (l.incoming, &*l.schema, &*l.table, l.columns.clone(), l.theirs.clone()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (false, "", "node", names(&["up"]), names(&["id"])),
+            (false, "", "pair", names(&["b", "a"]), names(&["b", "a"])),
+            (true, "", "node", names(&["id"]), names(&["up"])),
+        ]
+    );
+    let seen = s.db.about(Some((None, "seen"))).await.unwrap();
+    assert!(seen.columns.len() == 1 && seen.indexes.is_empty() && seen.links.is_empty());
+
+    let map = s.db.map().await.unwrap();
+    let (tables, mut links) = drawn(&map);
+    links.sort();
+    assert_eq!(tables, ["node id*,up,a,b,name,n,twice", "pair a*,b*", "seen id"]);
+    assert_eq!(links, ["node.b,a pair.b,a", "node.up node.id"]);
+    assert!(map.tables[2].view);
+}
+
+/// Tables with their columns, a star after those of the key, and links.
+fn drawn(map: &pairbase_core::Map) -> (Vec<String>, Vec<String>) {
+    let columns = |t: &pairbase_core::MapTable| -> Vec<_> {
+        t.columns.iter().map(|c| format!("{}{}", c.name, if c.key { "*" } else { "" })).collect()
+    };
+    let name = |i: usize| map.tables[i].name.to_lowercase();
+    (
+        map.tables.iter().map(|t| format!("{} {}", t.name, columns(t).join(","))).collect(),
+        map.links
+            .iter()
+            .map(|l| {
+                format!("{}.{} {}.{}", name(l.from), l.columns.join(","), name(l.to), l.theirs.join(","))
+            })
+            .collect(),
+    )
+}

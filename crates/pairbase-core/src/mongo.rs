@@ -7,17 +7,19 @@ use futures_util::TryStreamExt;
 use mongodb::{
     Client, ClientSession, Collection,
     bson::{self, Bson, Document, RawDocumentBuf, doc},
-    error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
+    error::{ErrorKind, TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
     options::{ClientOptions, ReadConcern, ServerAddress, Socks5Proxy, Tls, TlsOptions, WriteConcern},
     results::CollectionType,
 };
 use serde_json::Value;
 
 use crate::{
-    Action, Cell, Change, Condition, Connection, Count, Entry, Error, Field, Filter, Image, Journal, Look,
-    MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State, TableInfo, Test,
+    About, Action, Cell, Change, ColumnInfo, Condition, Connection, Count, Entry, Error, Field, Filter,
+    Image, IndexInfo, Journal, Look, MAX_ROWS, Page, PageRow, Place, Result, RowChange, Ssl, State,
+    TableInfo, Test, Why,
     browse::MAX_COUNT,
     connection::expand,
+    dump::size,
     model::{expect_unchanged, hex, unhex},
     postgres::is_local,
     ssh::{Door, Tunnel},
@@ -49,7 +51,7 @@ impl Mongo {
                     .into(),
             ));
         }
-        let mut options = ClientOptions::parse(link).await?;
+        let mut options = parse(link).await?;
         if options.socks5_proxy.is_some() {
             return Err(Error::BadLink("proxies are not supported".into()));
         }
@@ -113,17 +115,11 @@ impl Mongo {
         options.connect_timeout = Some(Duration::from_secs(10));
         let client = Client::with_options(options)?;
 
-        let hello = client.database("admin").run_command(doc! { "hello": 1 }).await.map_err(|e| {
-            let text = e.to_string();
-            match text.split_once("invalid peer certificate: ") {
-                // The rest of the driver's message is about its own internals.
-                Some((_, why)) => Error::NotTrusted(
-                    hosts.join(", "),
-                    why.split([',', '}', '"']).next().unwrap_or_default().trim().into(),
-                ),
-                None => e.into(),
-            }
-        })?;
+        let hello = client
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await
+            .map_err(|e| explain(e, &hosts.join(", ")))?;
         if !hello.contains_key("setName") {
             return Err(Error::Unsupported(
                 "this MongoDB server".into(),
@@ -302,6 +298,55 @@ impl Mongo {
                 })
                 .collect(),
         }
+    }
+
+    pub async fn about(&mut self, collection: Option<&str>) -> Result<About> {
+        let database = self.client.database(&self.database);
+        let number = |d: &Document, name: &str| match d.get(name) {
+            Some(Bson::Int32(n)) => Some(i64::from(*n)),
+            Some(Bson::Int64(n)) => Some(*n),
+            #[expect(clippy::cast_possible_truncation)]
+            Some(Bson::Double(n)) => Some(*n as i64),
+            _ => None,
+        };
+        let mut about = About::default();
+        if let Some(name) = collection {
+            let stats = database.run_command(doc! { "collStats": name }).await;
+            // A view has none.
+            about.add("Kind", Some(if stats.is_ok() { "Collection" } else { "View" }.into()));
+            if let Ok(d) = stats {
+                about.add("Size of the documents", number(&d, "size").map(size));
+                about.add("Size on disk", number(&d, "storageSize").map(size));
+                about.add("Size of the indexes", number(&d, "totalIndexSize").map(size));
+                about.add("Indexes", number(&d, "nindexes").map(|n| n.to_string()));
+                let indexes: Vec<_> =
+                    database.collection::<Document>(name).list_indexes().await?.try_collect().await?;
+                about.indexes = indexes.into_iter().map(index).collect();
+            }
+            // Documents say for themselves what is in them, so a few recent ones have to tell.
+            let fields = sample(&database.collection(name)).await?;
+            about.columns = fields
+                .into_iter()
+                .map(|f| ColumnInfo {
+                    name: f.name,
+                    kind: f.kind,
+                    key: f.key,
+                    can_be_empty: f.can_be_empty,
+                    default: None,
+                    computed: None,
+                    counts: false,
+                    comment: None,
+                })
+                .collect();
+        } else {
+            let server = database.run_command(doc! { "buildInfo": 1 }).await?;
+            about.add("Server", server.get_str("version").ok().map(|v| format!("MongoDB {v}")));
+            let d = database.run_command(doc! { "dbStats": 1 }).await?;
+            about.add("Size of the documents", number(&d, "dataSize").map(size));
+            about.add("Size on disk", number(&d, "storageSize").map(size));
+            about.add("Size of the indexes", number(&d, "indexSize").map(size));
+        }
+        Ok(about)
     }
 
     pub async fn apply(&mut self, journal: &Journal, mut entry: Entry) -> Result<Entry> {
@@ -565,6 +610,19 @@ fn same_kind(old: Option<&Bson>, new: Bson) -> Bson {
     }
 }
 
+fn index(index: mongodb::IndexModel) -> IndexInfo {
+    let options = index.options.unwrap_or_default();
+    let name = options.name.unwrap_or_default();
+    let primary = name == "_id_";
+    IndexInfo {
+        name,
+        columns: index.keys.keys().cloned().collect(),
+        unique: primary || options.unique == Some(true),
+        primary,
+        only: options.partial_filter_expression.map(|d| Bson::Document(d).into_relaxed_extjson().to_string()),
+    }
+}
+
 /// The fields of the newest documents.
 async fn sample(documents: &Documents) -> Result<Vec<Field>> {
     let found: Vec<RawDocumentBuf> = documents
@@ -753,6 +811,62 @@ fn broken() -> Error {
     Error::Journal(std::io::Error::new(std::io::ErrorKind::InvalidData, "a stored document is damaged"))
 }
 
+async fn parse(link: impl AsRef<str>) -> Result<ClientOptions> {
+    let link = link.as_ref();
+    ClientOptions::parse(link).await.map_err(|e| match e.kind.as_ref() {
+        ErrorKind::InvalidArgument { message, .. } => Error::BadLink(message.clone()),
+        // Only mongodb+srv links are looked up this early.
+        ErrorKind::DnsResolve { message, .. } => {
+            let rest = link.split_once("://").map_or("", |(_, rest)| rest);
+            let place = rest.split(['/', '?']).next().unwrap_or_default();
+            let place = place.rsplit('@').next().unwrap_or_default();
+            let slow = message.contains("timed out");
+            Error::Unreachable(place.into(), if slow { Why::Slow } else { Why::NoSuchHost })
+        }
+        _ => e.into(),
+    })
+}
+
+/// Finds the useful part of what the driver says when it can't connect. It
+/// keeps the first error only as text, inside a list of all servers.
+fn explain(e: mongodb::error::Error, hosts: &str) -> Error {
+    let unreachable = |why| Error::Unreachable(hosts.into(), why);
+    let text = e.to_string();
+    if let Some((_, why)) = text.split_once("invalid peer certificate: ") {
+        let why = why.split([',', '}', '"']).next().unwrap_or_default().trim();
+        return Error::NotTrusted(hosts.into(), why.into());
+    }
+    match e.kind.as_ref() {
+        ErrorKind::Io(e) => return unreachable(e.as_ref().into()),
+        ErrorKind::ServerSelection { .. }
+        | ErrorKind::ConnectionPoolCleared { .. }
+        | ErrorKind::ProxyConnect { .. }
+        | ErrorKind::DnsResolve { .. } => {}
+        _ => return e.into(),
+    }
+    // The text itself starts with "Server selection timeout", which says nothing.
+    let inner = text.split_once("Error: ").map_or("", |(_, inner)| inner);
+    let inner = inner.split(", labels:").next().unwrap_or_default();
+    let has = |parts: &[&str]| parts.iter().any(|p| inner.contains(p));
+    if let Some((_, alert)) = inner.split_once("received fatal alert: ") {
+        let alert = alert.split([',', '}', '"', ' ']).next().unwrap_or_default();
+        return Error::SslRefused(hosts.into(), format!("received fatal alert: {alert}"));
+    }
+    unreachable(if has(&["failed to lookup address", "No such host", "os error 11001"]) {
+        Why::NoSuchHost
+    } else if has(&["refused"]) {
+        Why::Refused
+    } else if has(&["No route to host", "unreachable"]) {
+        Why::NoRoute
+    } else if has(&["reset", "closed", "end of file", "eof", "Broken pipe"]) {
+        Why::HungUp
+    } else if has(&["corrupt message", "invalid reply", "InvalidContentType"]) {
+        Why::Strange
+    } else {
+        Why::Slow
+    })
+}
+
 /// Every server a link names, for testing SSL on its own.
 pub(crate) async fn servers(to: &Connection) -> Result<Vec<(String, u16)>> {
     let link = to.link.text();
@@ -760,7 +874,7 @@ pub(crate) async fn servers(to: &Connection) -> Result<Vec<(String, u16)>> {
     if ssh && link.starts_with("mongodb+srv://") {
         return Err(Error::BadLink("mongodb+srv links don't work behind SSH".into()));
     }
-    let servers: Vec<_> = ClientOptions::parse(link)
+    let servers: Vec<_> = parse(link)
         .await?
         .hosts
         .into_iter()

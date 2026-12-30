@@ -1,7 +1,7 @@
 use std::{borrow::Cow, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
 use russh::{
-    Channel, ChannelStream, MethodKind,
+    Channel, ChannelOpenFailure, ChannelStream, MethodKind,
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Asked, Msg},
     keys::{
         Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
@@ -16,8 +16,9 @@ use tokio::{
 };
 
 use crate::{
-    Error, Result, SignIn, Ssh,
+    Error, Result, SignIn, Ssh, Tried, Why,
     connection::{Address, expand},
+    error::file_trouble,
 };
 
 const STEP: Duration = Duration::from_secs(10);
@@ -31,7 +32,7 @@ async fn within<T, E: Into<Error>>(
 ) -> Result<T> {
     match tokio::time::timeout(time, work).await {
         Ok(done) => done.map_err(Into::into),
-        Err(_) => Err(Error::SshUnreachable(server.to_string(), "it took too long to answer".into())),
+        Err(_) => Err(Error::SshUnreachable(server.to_string(), Why::Slow)),
     }
 }
 
@@ -116,7 +117,15 @@ impl Tunnel {
         };
         let through = Address::parse(jump)?;
         let first = direct(ssh, &through).await?;
-        let stream = forward(&first, &through, &address.host, address.port).await?.into_stream();
+        let stream = match forward(&first, &through, &address.host, address.port).await {
+            Ok(channel) => channel.into_stream(),
+            // This is still about SSH, not about the database.
+            Err(Error::SshNoRoute { server, to, why }) => {
+                let why = format!("the jump server {server} could not connect to it: {why}");
+                return Err(Error::SshUnreachable(to, Why::Other(why)));
+            }
+            Err(e) => return Err(e),
+        };
         let server = start(ssh, &address, stream).await?;
         Ok(Self { server, address, jump: Some((first, through)) })
     }
@@ -165,10 +174,21 @@ async fn forward(server: &Handle<Guard>, address: &Address, host: &str, port: u1
     let host = host.trim_matches(['[', ']']);
     within(STEP, address, async {
         server.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0).await.map_err(|e| {
-            Error::SshNoRoute {
+            let no_route = |why: String| Error::SshNoRoute {
                 server: address.to_string(),
                 to: format!("{host}:{port}"),
-                why: e.to_string(),
+                why,
+            };
+            match e {
+                russh::Error::ChannelOpenFailure(why) => match why {
+                    ChannelOpenFailure::AdministrativelyProhibited => {
+                        Error::SshNoForwarding(address.to_string())
+                    }
+                    ChannelOpenFailure::ConnectFailed => no_route("nothing is answering there".into()),
+                    ChannelOpenFailure::Other { reason, .. } if !reason.is_empty() => no_route(reason),
+                    _ => no_route("it refused".into()),
+                },
+                e => e.into(),
             }
         })
     })
@@ -179,7 +199,7 @@ async fn direct(ssh: &Ssh, address: &Address) -> Result<Handle<Guard>> {
     let stream = within(STEP, address, async {
         TcpStream::connect((address.host.as_str(), address.port))
             .await
-            .map_err(|e| Error::SshUnreachable(address.to_string(), e.to_string()))
+            .map_err(|e| Error::SshUnreachable(address.to_string(), (&e).into()))
     })
     .await?;
     let _ = stream.set_nodelay(true);
@@ -208,13 +228,22 @@ async fn start(
     order.extend(rest);
     config.preferred.key = Cow::Owned(order);
 
-    let mut server = within(STEP, address, client::connect_stream(Arc::new(config), stream, guard)).await?;
+    // Nobody has signed in yet, so hanging up now means something else than later.
+    let greeting = async {
+        client::connect_stream(Arc::new(config), stream, guard).await.map_err(|e| match e {
+            Error::SshHungUp => Error::SshUnreachable(address.to_string(), Why::HungUp),
+            Error::SshTooOld(_) => Error::SshTooOld(address.to_string()),
+            Error::Ssh(_) => Error::SshUnreachable(address.to_string(), Why::Strange),
+            e => e,
+        })
+    };
+    let mut server = within(STEP, address, greeting).await?;
     within(SIGN_IN, address, sign_in(&mut server, address, &ssh.sign_in)).await?;
     Ok(server)
 }
 
 async fn sign_in(server: &mut Handle<Guard>, address: &Address, how: &SignIn) -> Result<()> {
-    let refused = |tried: String| Error::SshRefused { server: address.to_string(), tried };
+    let refused = |tried: Tried| Error::SshRefused { server: address.to_string(), tried };
     let user = address.user.as_str();
     match how {
         SignIn::Key { file, passphrase } => {
@@ -222,14 +251,14 @@ async fn sign_in(server: &mut Handle<Guard>, address: &Address, how: &SignIn) ->
             let name = path.display().to_string();
             let key = load_secret_key(&path, passphrase.as_ref().map(|p| p.text())).map_err(|e| match e {
                 russh::keys::Error::KeyIsEncrypted => Error::KeyNeedsPassphrase(name.clone()),
-                russh::keys::Error::IO(e) => Error::BadSshFile(name.clone(), e.to_string()),
+                russh::keys::Error::IO(e) => Error::BadSshFile(name.clone(), file_trouble(&e)),
                 _ if passphrase.is_some() => Error::WrongPassphrase(name.clone()),
-                e => Error::BadSshFile(name.clone(), e.to_string()),
+                _ => Error::BadSshFile(name.clone(), "it isn't a private key that Pairbase can read".into()),
             })?;
             let hash = rsa_hash(server, key.algorithm().is_rsa()).await?;
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
             finish(server.authenticate_publickey(user, key).await?, address, || {
-                refused(format!("the key {name}"))
+                refused(Tried::Key(name.clone()))
             })
         }
         SignIn::Password(password) => {
@@ -240,7 +269,13 @@ async fn sign_in(server: &mut Handle<Guard>, address: &Address, how: &SignIn) ->
                 {
                     ask(server, address, password.text()).await
                 }
-                _ => finish(result, address, || refused("the password".into())),
+                AuthResult::Failure { remaining_methods, partial_success: false }
+                    if !remaining_methods.is_empty()
+                        && !remaining_methods.contains(&MethodKind::Password) =>
+                {
+                    Err(Error::SshNoPasswords(address.to_string()))
+                }
+                _ => finish(result, address, || refused(Tried::Password)),
             }
         }
         SignIn::Agent { socket } => {
@@ -255,7 +290,18 @@ async fn sign_in(server: &mut Handle<Guard>, address: &Address, how: &SignIn) ->
                 let usual = std::path::Path::new(r"\\.\pipe\openssh-ssh-agent");
                 AgentClient::connect_named_pipe(socket.as_deref().unwrap_or(usual)).await
             };
-            let mut agent = agent.map_err(|e| Error::NoSshAgent(e.to_string()))?;
+            let mut agent = agent.map_err(|e| {
+                Error::NoSshAgent(match &e {
+                    russh::keys::Error::EnvVar(_) => "none is running".into(),
+                    russh::keys::Error::IO(e) => match e.kind() {
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+                            "none is running".into()
+                        }
+                        _ => e.to_string(),
+                    },
+                    e => e.to_string(),
+                })
+            })?;
             let keys = agent.request_identities().await.map_err(|e| Error::NoSshAgent(e.to_string()))?;
             if keys.is_empty() {
                 return Err(Error::NoSshAgent("it holds no keys".into()));
@@ -265,14 +311,14 @@ async fn sign_in(server: &mut Handle<Guard>, address: &Address, how: &SignIn) ->
                 let hash = rsa_hash(server, key.algorithm().is_rsa()).await?;
                 match server.authenticate_publickey_with(user, key, hash, &mut agent).await {
                     Ok(AuthResult::Failure { partial_success: false, .. }) => {}
-                    Ok(result) => return finish(result, address, || refused("the SSH agent's keys".into())),
+                    Ok(result) => return finish(result, address, || refused(Tried::Agent)),
                     // The server hangs up after too many keys.
                     Err(_) if server.is_closed() => break,
                     // The person declined this key, or the agent lost it.
                     Err(_) => {}
                 }
             }
-            Err(refused("any of the SSH agent's keys".into()))
+            Err(refused(Tried::Agent))
         }
     }
 }
@@ -287,7 +333,7 @@ fn finish(result: AuthResult, address: &Address, refused: impl Fn() -> Error) ->
 
 /// Some servers ask for the password as a question instead.
 async fn ask(server: &mut Handle<Guard>, address: &Address, password: &str) -> Result<()> {
-    let refused = || Error::SshRefused { server: address.to_string(), tried: "the password".into() };
+    let refused = || Error::SshRefused { server: address.to_string(), tried: Tried::Password };
     let mut answered = false;
     let mut reply =
         server.authenticate_keyboard_interactive_start(address.user.as_str(), None::<String>).await?;

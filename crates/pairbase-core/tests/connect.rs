@@ -114,7 +114,7 @@ async fn ssl_can_not_be_turned_off_by_the_link() {
     let link = link("certified", "localhost") + "?sslmode=disable";
     works(open(&link, None, Place::Online(ssl)).await.unwrap()).await;
     let e = error(open(&link, None, Place::Online(checked())).await);
-    assert!(matches!(e, Error::Database(_)), "{e}");
+    assert!(matches!(e, Error::SslRefused(..)), "{e}");
 }
 
 #[tokio::test]
@@ -139,7 +139,7 @@ async fn passwords_and_bad_files() {
     let place = || Place::Online(checked());
     works(open(&link("locked", "localhost"), Some("p@ss/word"), place()).await.unwrap()).await;
     let e = error(open(&link("locked", "localhost"), Some("hunter2"), place()).await);
-    assert!(matches!(e, Error::Database(_)) && !e.to_string().contains("hunter2"), "{e}");
+    assert!(matches!(e, Error::SignInRefused(_)) && !e.to_string().contains("hunter2"), "{e}");
 
     for ssl in [
         Ssl { ca: Some(file("nothing")), ..Default::default() },
@@ -245,7 +245,85 @@ async fn ssh_explains_what_it_can_not_reach() {
     }
     let gone = Ssh { server: format!("me@127.0.0.1:{free}"), ..ssh };
     let e = error(through(gone, None).await);
+    assert!(matches!(e, Error::SshUnreachable(_, Why::Refused)), "{e}");
+}
+
+/// Accepts connections, says something, and hangs up.
+async fn says(what: &'static [u8]) -> u16 {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = server.accept().await {
+            tokio::spawn(async move {
+                let _ = s.write_all(what).await;
+                let _ = s.shutdown().await;
+                let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn failed_connections_say_why_and_what_to_do() {
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let closed = says(b"").await;
+    let web = says(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+    let explained = |e: Error| {
+        let text = e.to_string();
+        for raw in ["os error", "Kind", "Topology", "lookup", "ConnectFailed", "bytes", "max_allowed"] {
+            assert!(!text.contains(raw), "{text}");
+        }
+        assert!(e.hint().is_some(), "no hint: {text}");
+        println!("{text}\n    {}", e.hint().unwrap());
+        e
+    };
+    // All at once, because the MongoDB driver keeps trying for ten seconds.
+    let cases = ["postgres", "mysql", "mongodb"].into_iter().flat_map(|kind| {
+        [
+            (kind, format!("127.0.0.1:{free}"), Place::Local, Some(Why::Refused)),
+            (kind, "nowhere.invalid".into(), Place::Online(checked()), Some(Why::NoSuchHost)),
+            (kind, format!("127.0.0.1:{closed}"), Place::Local, None),
+            (kind, format!("127.0.0.1:{web}"), Place::Local, None),
+        ]
+    });
+    futures_util::future::join_all(cases.map(async |(kind, at, place, expected)| {
+        let e = explained(error(open(&format!("{kind}://u:p@{at}/x"), None, place).await));
+        let Error::Unreachable(_, why) = &e else { panic!("{kind}: {e}") };
+        assert!(expected.is_none_or(|expected| *why == expected), "{kind}: {e}");
+    }))
+    .await;
+    let e =
+        error(open(&link("pairbase", "127.0.0.1").replace("/connect", "/missing"), None, Place::Local).await);
+    assert!(matches!(explained(e), Error::NoSuchDatabase(_)));
+
+    let (good, _dir) = ssh(key("plain"));
+    let to = |server: String| Ssh { server, ..good.clone() };
+    for (server, why) in [
+        (format!("me@127.0.0.1:{free}"), Why::Refused),
+        ("me@nowhere.invalid".into(), Why::NoSuchHost),
+        (format!("me@127.0.0.1:{closed}"), Why::HungUp),
+    ] {
+        let e = explained(Database::test_ssh(&to(server)).await.unwrap_err());
+        assert!(matches!(&e, Error::SshUnreachable(_, w) if *w == why), "{e}");
+    }
+    let e = explained(Database::test_ssh(&to(format!("me@127.0.0.1:{web}"))).await.unwrap_err());
     assert!(matches!(e, Error::SshUnreachable(..)), "{e}");
+    // The server behind the jump server is the one that is missing.
+    let behind = Ssh { jump: Some(good.server.clone()), ..to(format!("me@127.0.0.1:{free}")) };
+    let e = explained(Database::test_ssh(&behind).await.unwrap_err());
+    assert!(matches!(e, Error::SshUnreachable(..)) && e.to_string().contains("jump server"), "{e}");
+    // The test server only takes keys.
+    let password = Ssh { sign_in: SignIn::Password("x".into()), ..good.clone() };
+    let e = explained(Database::test_ssh(&password).await.unwrap_err());
+    assert!(matches!(e, Error::SshNoPasswords(_)), "{e}");
+    for name in ["stranger", "nothing", "plain.pub"] {
+        explained(Database::test_ssh(&Ssh { sign_in: key(name), ..good.clone() }).await.unwrap_err());
+    }
+    let agent = SignIn::Agent { socket: Some(file("ssh/nothing.sock")) };
+    explained(Database::test_ssh(&Ssh { sign_in: agent, ..good.clone() }).await.unwrap_err());
+    let place = Place::Ssh { server: good, ssl: None };
+    explained(error(open(&format!("postgres://u@localhost:{free}/x"), None, place).await));
 }
 
 #[tokio::test]
@@ -550,7 +628,7 @@ async fn mysql_over_ssl_and_ssh() {
         }
         mysql_works(open(&link, password, behind(None)).await, false).await;
         let e = error(open(&link, Some("wrong"), Place::Online(checked())).await);
-        assert!(matches!(e, Error::Database(_)) && !e.to_string().contains("wrong"), "{e}");
+        assert!(matches!(e, Error::SignInRefused(_)) && !e.to_string().contains("wrong"), "{e}");
 
         let e = error(open(&link, password, Place::Online(Ssl::default())).await);
         assert!(matches!(e, Error::NotTrusted(..)), "{e}");

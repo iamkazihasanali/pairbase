@@ -184,6 +184,61 @@ async fn a_sqlite_file_works_from_start_to_undo() {
     assert_eq!(ask(&app, json!({"do": "history"})).await.unwrap()["entries"][0]["via"], *id);
 }
 
+#[tokio::test]
+async fn imports_and_dumps_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)").unwrap();
+    let app = App::new(dir.path().join("data"), Memory::default()).unwrap();
+    let to = json!({"link": format!("sqlite://{}", path.display()), "password": null, "place": "local"});
+    let saved = ask(&app, json!({"do": "connect", "name": "A", "to": to, "keep": true})).await.unwrap();
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let table = |name: &str| Named { schema: None, name: name.into() };
+
+    let rows = dir.path().join("rows.CSV");
+    fs::write(&rows, "V,id\none,\n\"\",7\n").unwrap();
+    let preview = app.import(id.clone(), table("t"), &rows).await.unwrap();
+    let count = || file.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(), 0);
+    let entry = ask(&app, json!({"do": "apply", "preview": preview["id"], "rows": [0, 1]})).await.unwrap();
+    assert_eq!(count(), 2);
+
+    // The usual connection stays free, and an older file is replaced only in the end.
+    let to = dir.path().join("a.sql");
+    fs::write(&to, "older").unwrap();
+    assert!(app.dump(&id, Some(table("nope")), 1, &to).await.is_err());
+    assert_eq!(fs::read_to_string(&to).unwrap(), "older");
+    assert_eq!(app.dump(&id, None, 2, &to).await.unwrap()["rows"], 2);
+    let copy = rusqlite::Connection::open_in_memory().unwrap();
+    copy.execute_batch(&fs::read_to_string(&to).unwrap()).unwrap();
+    assert_eq!(copy.query_row("SELECT count(*) FROM t WHERE v = ''", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    assert!(!dir.path().join("a.sql.part").exists() && app.jobs.lock().unwrap().is_empty());
+
+    // Stopping leaves nothing behind, and the older file as it was.
+    let many = "CREATE TABLE many AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500000)
+         SELECT i, 'some text to write' AS v FROM n";
+    file.execute_batch(many).unwrap();
+    let before = fs::read_to_string(&to).unwrap();
+    let stop = async {
+        while !dir.path().join("a.sql.part").exists() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        app.run(Asked { request: Request::Stop, job: Some(3) }).await.unwrap();
+    };
+    let (stopped, ()) = tokio::join!(app.dump(&id, None, 3, &to), stop);
+    assert_eq!(stopped.unwrap_err().kind, "stopped");
+    assert!(!dir.path().join("a.sql.part").exists());
+    assert_eq!(fs::read_to_string(&to).unwrap(), before);
+
+    let about = ask(&app, json!({"do": "about", "id": id, "table": {"name": "t"}})).await.unwrap();
+    assert!(about["sql"].as_str().unwrap().starts_with("CREATE TABLE t"));
+    let map = ask(&app, json!({"do": "map", "id": id})).await.unwrap();
+    assert!(map["tables"].as_array().unwrap().iter().any(|t| t["name"] == "t"));
+    ask(&app, json!({"do": "undo", "entry": entry["id"]})).await.unwrap();
+    assert_eq!(count(), 0);
+}
+
 /// An app with one saved connection, without needing a database.
 fn with_saved(to: &Value) -> (tempfile::TempDir, Memory, Arc<App>) {
     let dir = tempfile::tempdir().unwrap();

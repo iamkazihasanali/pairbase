@@ -2,19 +2,23 @@
 //! itself, so it can be tested without one.
 
 mod ai;
+mod import;
 
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as Lock},
+    sync::{
+        Arc, Mutex as Lock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use pairbase_core::{
-    Approved, Cell, Change, Connection, Database, Entry, Error, Image, Journal, Look, Page, Place, Preview,
-    RowChange,
+    Action, Approved, Cell, Change, Connection, Database, Entry, Error, Image, Journal, Look, Page, Place,
+    Preview, RowChange,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -110,6 +114,16 @@ pub enum Request {
         id: String,
         look: Look,
     },
+    /// Facts about a table, or about the whole database without one.
+    About {
+        id: String,
+        #[serde(default)]
+        table: Option<Named>,
+    },
+    /// Every table and how they link, for a diagram.
+    Map {
+        id: String,
+    },
     Query {
         id: String,
         sql: String,
@@ -182,6 +196,14 @@ pub enum Part {
     Ssl,
 }
 
+/// Which table.
+#[derive(Deserialize)]
+pub struct Named {
+    #[serde(default)]
+    schema: Option<String>,
+    pub name: String,
+}
+
 /// What to write to a file.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +230,7 @@ pub struct Problem {
     /// was stopped on request.
     pub kind: &'static str,
     pub message: String,
-    /// The part of the way to the database that failed: `ssh` or `database`,
+    /// The part of the way to the database that failed: `ssh`, `ssl` or `database`,
     /// or `form` when nothing was tried yet.
     pub at: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -217,6 +239,10 @@ pub struct Problem {
     pub asks: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<Box<str>>,
+    /// What the person can do about it. Boxed, because errors are passed around a lot.
+    #[expect(clippy::redundant_allocation)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<Box<&'static str>>,
 }
 
 type Result<T, E = Problem> = std::result::Result<T, E>;
@@ -247,9 +273,17 @@ impl From<Error> for Problem {
             | KeyNeedsPassphrase(_)
             | WrongPassphrase(_)
             | NoSshAgent(_)
-            | SshNoRoute { .. }
+            | SshNoPasswords(_)
+            | SshNoForwarding(_)
+            | SshTooOld(_)
             | SshHungUp
             | Ssh(_) => "ssh",
+            // SSH did its part. What is wrong is behind it.
+            SshNoRoute { .. } => "database",
+            // Only certificates and keys for SSL, or a SQLite file, which has no such tab.
+            SslWanted | SslOff | SslNeeded | NoSsl(_) | SslRefused(..) | NotTrusted(..) | BadFile(..) => {
+                "ssl"
+            }
             UnknownLink => "form",
             _ => "database",
         };
@@ -263,7 +297,8 @@ impl From<Error> for Problem {
             Unclear(_) => "unclear",
             _ => "error",
         };
-        Self { kind, at, fingerprint, ..problem(e) }
+        let hint = e.hint().map(Box::new);
+        Self { kind, at, fingerprint, hint, ..problem(e) }
     }
 }
 
@@ -337,6 +372,10 @@ const LET_GO: Duration = Duration::from_secs(5);
 const READ: Duration = Duration::from_secs(40);
 /// Previews and files can be large and take several steps.
 const LONG: Duration = Duration::from_secs(180);
+/// Writing down a whole database.
+const DUMP: Duration = Duration::from_secs(1800);
+/// The largest file to import, in bytes.
+const MAX_FILE: u64 = 100_000_000;
 /// Saving is only given up when there is no hope left, because after that
 /// nobody can say whether it worked.
 const WRITE: Duration = Duration::from_secs(300);
@@ -354,6 +393,31 @@ pub struct App {
     /// The requests that can be stopped right now.
     jobs: Lock<HashMap<u64, Arc<Notify>>>,
     ai: Ai,
+}
+
+/// A file that takes no more once it is halted. A database only hears a stop
+/// while it runs a query, and a dump is many of them.
+struct Halting<W> {
+    file: W,
+    halted: Arc<AtomicBool>,
+}
+
+impl<W> Halting<W> {
+    fn check(&self) -> io::Result<()> {
+        if self.halted.load(Ordering::Relaxed) { Err(io::Error::other("stopped")) } else { Ok(()) }
+    }
+}
+
+impl<W: io::Write> io::Write for Halting<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.check()?;
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.check()?;
+        self.file.flush()
+    }
 }
 
 /// Runs something that saves nothing until it is done, unless it is stopped.
@@ -478,19 +542,20 @@ impl App {
             Request::Count { id, look } => {
                 out(self.read(&id, READ, stop, async move |db| db.count(&look).await).await?)
             }
+            Request::About { id, table } => {
+                let about = async move |db: &mut Database| {
+                    db.about(table.as_ref().map(|t| (t.schema.as_deref(), t.name.as_str()))).await
+                };
+                out(self.read(&id, READ, stop, about).await?)
+            }
+            Request::Map { id } => out(self.read(&id, READ, stop, async |db| db.map().await).await?),
             Request::Query { id, sql } => {
                 out(self.read(&id, READ, stop, async move |db| db.query(&sql, false).await).await?)
             }
             Request::Value { id, sql, row, column } => out(self
                 .read(&id, READ, stop, async move |db| db.query_value(&sql, row, column).await)
                 .await?),
-            Request::Preview { id, change } => {
-                let preview = self.read(&id, LONG, stop, async move |db| db.preview(change).await).await?;
-                let token = Uuid::new_v4();
-                let shown = json!({ "id": token, "rows": rows(preview.rows())? });
-                self.previews.lock().await.insert(token, (id.clone(), preview.via(id)));
-                shown
-            }
+            Request::Preview { id, change } => self.preview(id, change, stop).await?,
             Request::Apply { preview, rows } => {
                 let found = self.previews.lock().await.get(&preview).cloned();
                 let (id, change) = found.ok_or_else(|| problem("this preview is no longer open"))?;
@@ -535,6 +600,80 @@ impl App {
                 crate::tools::list()
             }
         })
+    }
+
+    async fn preview(&self, id: String, change: Change, stop: &Notify) -> Result<Value> {
+        let preview = self.read(&id, LONG, stop, async move |db| db.preview(change).await).await?;
+        let token = Uuid::new_v4();
+        let shown = json!({ "id": token, "rows": rows(preview.rows())? });
+        self.previews.lock().await.insert(token, (id.clone(), preview.via(id)));
+        Ok(shown)
+    }
+
+    /// Shows what adding the rows of a CSV or JSON file would do.
+    pub async fn import(&self, id: String, table: Named, path: &Path) -> Result<Value> {
+        let never = Notify::new();
+        if fs::metadata(path)?.len() > MAX_FILE {
+            return Err(problem(
+                "this file is larger than 100 MB, which is the limit; split it into smaller ones",
+            ));
+        }
+        let look =
+            Look { schema: table.schema.clone(), table: table.name.clone(), limit: 1, ..Look::default() };
+        let page = self.read(&id, READ, &never, async move |db| db.browse(&look).await).await?;
+        if let Some(why) = page.locked {
+            return Err(problem(why));
+        }
+        let link = self.stored(&id).await?["link"].as_str().unwrap_or_default().to_owned();
+        let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+        let csv = !matches!(ending.as_str(), "json" | "ndjson" | "jsonl");
+        let rows = import::rows(&fs::read(path)?, csv, &page.fields, link.starts_with("mongodb"))?;
+        let change = Change { schema: table.schema, table: table.name, action: Action::Insert { rows } };
+        self.preview(id, change, &never).await
+    }
+
+    /// Writes a table, or a whole database without one, to a file as SQL. It
+    /// uses a connection of its own, so that the window can go on with the usual one.
+    pub async fn dump(&self, id: &str, table: Option<Named>, job: u64, path: &Path) -> Result<Value> {
+        let jobs = || self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let stop = Arc::new(Notify::new());
+        jobs().insert(job, stop.clone());
+        // Half a dump must not look like a whole one, or replace an older one.
+        let mut half = path.as_os_str().to_owned();
+        half.push(".part");
+        let half = PathBuf::from(half);
+        let halted = Arc::new(AtomicBool::new(false));
+        let work = async {
+            drop(self.ready(id, IDLE, &stop).await?);
+            let to = self.open.lock().await.get(id).map(|slot| slot.to.clone());
+            let to = to.ok_or_else(|| problem("the connection was closed"))?;
+            let db = until(&stop, Box::pin(Database::open(&parse(&to)?))).await??;
+            let slot = Slot::new(db, (*to).clone());
+            let file = Halting { file: io::BufWriter::new(private(&half)?), halted: halted.clone() };
+            let dump = async move |db: &mut Database| {
+                db.dump(table.as_ref().map(|t| (t.schema.as_deref(), t.name.as_str())), Box::new(file)).await
+            };
+            let halt = Notify::new();
+            let watch = async {
+                stop.notified().await;
+                halted.store(true, Ordering::Relaxed);
+                halt.notify_one();
+                std::future::pending().await
+            };
+            let done = tokio::select! {
+                done = Self::read_in(slot, DUMP, &halt, dump) => done,
+                never = watch => never,
+            };
+            let done = done.map_err(|e| if halted.load(Ordering::Relaxed) { stopped() } else { e })?;
+            fs::rename(&half, path)?;
+            Ok(out(done))
+        };
+        let done = Box::pin(work).await;
+        jobs().remove(&job);
+        if done.is_err() {
+            let _ = fs::remove_file(&half);
+        }
+        done
     }
 
     /// Undoes a change with the connection that made it. If that one is gone

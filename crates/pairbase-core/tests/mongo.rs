@@ -233,3 +233,18 @@ async fn browses_and_edits_different_documents() {
     s.db.undo(&s.journal, entry.id).await.unwrap();
     assert_eq!(s.dump().await, start);
 }
+
+#[tokio::test]
+async fn tells_what_there_is_to_know() {
+    let mut s = setup(vec![doc! {"_id": 1, "a": "b"}]).await;
+    let name = s.docs.name().to_owned();
+    let about = s.db.about(Some((None, &name))).await.unwrap();
+    assert!(about.facts.contains(&("Kind".into(), "Collection".into())) && about.sql.is_none());
+    assert!(about.facts.contains(&("Indexes".into(), "1".into())), "{about:?}");
+    assert!(about.indexes[0].primary && about.indexes[0].columns == ["_id"] && about.links.is_empty());
+    assert!(about.columns.iter().map(|c| &*c.name).eq(["_id", "a"]));
+    assert!(s.db.about(None).await.unwrap().facts[0].1.starts_with("MongoDB"));
+    let file = tempfile::tempfile().unwrap();
+    assert!(s.db.dump(None, Box::new(file)).await.is_err());
+    assert!(s.db.map().await.is_err());
+}
