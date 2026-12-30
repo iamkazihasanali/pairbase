@@ -165,3 +165,5 @@ blockquote{margin:0;overflow-wrap:anywhere}blockquote span{display:block;color:v
 .lasts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;font-weight:500}.lasts+.hint{margin-top:-8px}
 .log .term{grid-column:1/-1;margin-top:6px}.log b{overflow-wrap:anywhere}.sec .line:first-child{border-top:1px solid var(--line)}.line .hint{display:block}.top+.sec{margin-top:4px}nav button .n{flex:none!important}
 @media(max-width:600px){#ask .sf button{flex:1 1 40%}.lasts{grid-template-columns:minmax(0,1fr);gap:4px}}
+.first{display:grid;gap:20px;max-width:640px;outline:0}.first .go{padding:4px 16px}#details{justify-self:start}.kindof .hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.alldb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.alldb input[type=text]{flex:1 1 150px;width:auto}.alldb .tickl{flex:none}.dbs .tbls{margin-bottom:4px}.dbs [aria-expanded=true]{color:var(--ink);font-weight:500}

@@ -185,6 +185,19 @@ impl Postgres {
         Ok(tx)
     }
 
+    pub async fn databases(&mut self) -> Result<Vec<String>> {
+        let tx = self.looking(20).await?;
+        let rows = tx
+            .query(
+                "SELECT datname::text FROM pg_catalog.pg_database
+                 WHERE datallowconn AND NOT datistemplate AND has_database_privilege(oid, 'CONNECT')
+                 ORDER BY 1",
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     pub async fn tables(&mut self) -> Result<Vec<TableInfo>> {
         let tx = self.looking(20).await?;
         let rows = tx

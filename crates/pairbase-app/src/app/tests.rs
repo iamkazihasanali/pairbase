@@ -420,3 +420,35 @@ fn an_unclear_save_is_not_called_a_failed_one() {
     assert_eq!(Problem::from(Error::Unclear("lost".into())).kind, "unclear");
     assert_eq!(Problem::from(Error::NothingToChange).kind, "error");
 }
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn reaches_every_database_of_one_connection() {
+    let to = test_db("pairbase");
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path().join("data"), Memory::default()).unwrap();
+    let new = json!({"do": "connect", "name": "All", "to": to, "keep": false, "all": true});
+    let saved = ask(&app, new).await.unwrap();
+    assert_eq!(saved["all"], json!(true));
+    let list = ask(&app, json!({"do": "databases", "id": saved["id"]})).await.unwrap();
+    assert!(list.as_array().unwrap().contains(&json!("other/one")), "{list}");
+
+    let other = format!("{}/other/one", saved["id"].as_str().unwrap());
+    let tables = ask(&app, json!({"do": "tables", "id": other})).await.unwrap();
+    assert_eq!((tables.as_array().unwrap().len(), &tables[0]["name"]), (1, &json!("only_here")));
+
+    // A change there is undone there, even after a restart.
+    let change =
+        json!({"table": "only_here", "action": "edit", "rows": [{"key": ["1"], "set": {"name": "New"}}]});
+    let preview = ask(&app, json!({"do": "preview", "id": other, "change": change})).await.unwrap();
+    let entry = ask(&app, json!({"do": "apply", "preview": preview["id"], "rows": [0]})).await.unwrap();
+    assert_eq!(entry["via"], json!(other));
+    app.open.lock().await.clear();
+    ask(&app, json!({"do": "undo", "entry": entry["id"]})).await.unwrap();
+    let look = json!({"do": "browse", "id": other, "look": {"table": "only_here"}});
+    assert_eq!(ask(&app, look).await.unwrap()["rows"][0]["cells"][1]["text"], "Old");
+    // Forgetting the connection closes the way to all of them.
+    ask(&app, json!({"do": "forget", "id": saved["id"]})).await.unwrap();
+    assert!(app.open.lock().await.is_empty());
+    assert!(ask(&app, json!({"do": "tables", "id": other})).await.is_err());
+}

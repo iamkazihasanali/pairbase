@@ -256,6 +256,16 @@ impl Mysql {
         done
     }
 
+    pub async fn databases(&mut self) -> Result<Vec<String>> {
+        let mut session = self.start(false, 20).await?;
+        let sql = "SELECT CAST(schema_name AS CHAR) FROM information_schema.schemata
+                   WHERE LOWER(schema_name) NOT IN
+                         ('information_schema', 'mysql', 'performance_schema', 'sys')
+                   ORDER BY 1";
+        let done = session.conn.query(sql).await.map_err(Error::from);
+        self.end(session, done).await
+    }
+
     pub async fn tables(&mut self) -> Result<Vec<TableInfo>> {
         let mut session = self.start(false, 20).await?;
         let done = session.tables().await;

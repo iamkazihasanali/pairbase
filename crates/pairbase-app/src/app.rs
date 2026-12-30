@@ -56,6 +56,9 @@ pub enum Request {
         name: String,
         to: Value,
         keep: bool,
+        /// Show every database on the server, not only the one in the link.
+        #[serde(default)]
+        all: bool,
     },
     /// Saves a changed connection without opening it, so that it can be
     /// renamed or corrected while its database can't be reached.
@@ -64,6 +67,8 @@ pub enum Request {
         name: String,
         to: Value,
         keep: bool,
+        #[serde(default)]
+        all: bool,
     },
     /// Stops the request with this number. Saving can't be stopped.
     Stop,
@@ -82,9 +87,16 @@ pub enum Request {
         id: Option<String>,
         to: Value,
         part: Part,
+        #[serde(default)]
+        all: bool,
     },
     /// Forgets a connection and its passwords. The database is not touched.
     Forget {
+        id: String,
+    },
+    /// The databases on the server of a connection. In the requests below,
+    /// `connection/name` as the id reaches one of the others.
+    Databases {
         id: String,
     },
     Tables {
@@ -268,6 +280,9 @@ struct Saved {
     name: String,
     to: Value,
     keep: bool,
+    /// Show every database on the server.
+    #[serde(default)]
+    all: bool,
     /// As in [`Database::source`], to find the way back for an undo.
     source: String,
 }
@@ -291,6 +306,24 @@ impl Slot {
         let open = Open { db, used: Instant::now(), lost: false };
         Self { to: Arc::new(to), open: Arc::new(Mutex::new(open)) }
     }
+}
+
+/// The connection of an id such as `connection/name`, and the other database
+/// on its server, if it names one.
+fn split_id(id: &str) -> (&str, Option<&str>) {
+    id.split_once('/').map_or((id, None), |(id, name)| (id, Some(name)))
+}
+
+/// Opens a connection. With `all`, it finds a database by itself if the link
+/// names none, and puts it into the link.
+async fn reach(to: &mut Value, all: bool) -> Result<Database> {
+    let ready = parse(to)?;
+    if !all {
+        return Ok(Database::open(&ready).await?);
+    }
+    let (db, link) = Database::open_any(&ready).await?;
+    to["link"] = link.into();
+    Ok(db)
 }
 
 /// Where the key for the undo records is kept in the vault.
@@ -377,8 +410,10 @@ impl App {
                 let saved = self.saved.lock().await;
                 json!({ "connections": *saved, "key": default_key(), "notice": self.notice })
             }
-            Request::Connect { id, name, to, keep } => self.connect(id, name, to, keep, stop).await?,
-            Request::Save { id, name, to, keep } => {
+            Request::Connect { id, name, to, keep, all } => {
+                self.connect(id, name, to, (keep, all), stop).await?
+            }
+            Request::Save { id, name, to, keep, all } => {
                 let (mut to, missing) = self.with_old_secrets(Some(&id), to).await?;
                 // An empty one is asked for when it is next opened.
                 for path in missing {
@@ -396,10 +431,10 @@ impl App {
                     String::new()
                 };
                 let name = self.free_name(name, Some(&id)).await;
-                let new = self.save(id, name, &to, keep, source).await?;
+                let new = self.save(id, name, &to, (keep, all), source).await?;
                 let mut open = self.open.lock().await;
-                if open.get(&new.id).is_some_and(|slot| *slot.to != to) {
-                    open.remove(&new.id);
+                if open.get(&new.id).is_none_or(|slot| *slot.to != to) {
+                    open.retain(|id, _| split_id(id).0 != new.id);
                 }
                 out(&new)
             }
@@ -407,11 +442,12 @@ impl App {
                 self.open(&id, &secrets, trust, stop).await?;
                 Value::Null
             }
-            Request::Test { id, to, part } => {
+            Request::Test { id, to, part, all } => {
                 let (to, missing) = self.with_old_secrets(id.as_deref(), to).await?;
                 let to = parse(&to)?;
                 let work = async {
                     match (part, &to.place) {
+                        (Part::All, _) if all => Database::open_any(&to).await.map(drop),
                         (Part::All, _) => Database::open(&to).await.map(drop),
                         (Part::Ssl, _) => Database::test_ssl(&to).await,
                         (Part::Ssh, Place::Ssh { server, .. }) => Database::test_ssh(server).await,
@@ -429,8 +465,11 @@ impl App {
                 let rest: Vec<Saved> = saved.iter().filter(|s| s.id != id).cloned().collect();
                 self.write(&rest)?;
                 *saved = rest;
-                self.open.lock().await.remove(&id);
+                self.open.lock().await.retain(|other, _| split_id(other).0 != id);
                 Value::Null
+            }
+            Request::Databases { id } => {
+                out(self.read(&id, READ, stop, async |db| db.databases().await).await?)
             }
             Request::Tables { id } => out(self.read(&id, READ, stop, async |db| db.tables().await).await?),
             Request::Browse { id, look } => {
@@ -505,10 +544,21 @@ impl App {
         let Entry { source, via, .. } = journal.get(id)?;
         let mut ways: Vec<String> =
             self.saved.lock().await.iter().filter(|s| s.source == source).map(|s| s.id.clone()).collect();
+        // It may have been made in another database than the one it starts with.
+        if let Some(via) = &via
+            && let (id, Some(_)) = split_id(via)
+            && self.saved.lock().await.iter().any(|s| s.id == id)
+        {
+            ways.push(via.clone());
+        }
         ways.sort_by_key(|way| Some(way) != via.as_ref());
         let mut refused = None;
         for way in ways {
             let mut open = self.ready(&way, Duration::ZERO, stop).await?;
+            // The connection may lead to another server by now.
+            if open.db.source() != source {
+                continue;
+            }
             let work = timeout(WRITE, open.db.undo(journal, id)).await;
             match work {
                 Ok(Err(e @ Error::NoPermission(_))) => {
@@ -580,17 +630,18 @@ impl App {
         id: Option<String>,
         name: String,
         to: Value,
-        keep: bool,
+        (keep, all): (bool, bool),
         stop: &Notify,
     ) -> Result<Value> {
-        let (to, missing) = self.with_old_secrets(id.as_deref(), to).await?;
+        let (mut to, missing) = self.with_old_secrets(id.as_deref(), to).await?;
         without_secrets(&to)?;
-        let ready = parse(&to)?;
-        let db = until(stop, Box::pin(Database::open(&ready))).await?.map_err(|e| not_sent(e, &missing))?;
+        let db = until(stop, Box::pin(reach(&mut to, all))).await?.map_err(|e| not_sent(e, &missing))?;
         let name = self.free_name(name, id.as_deref()).await;
         let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let new = self.save(id, name, &to, keep, db.source().to_owned()).await?;
-        self.open.lock().await.insert(new.id.clone(), Slot::new(db, to));
+        let new = self.save(id, name, &to, (keep, all), db.source().to_owned()).await?;
+        let mut open = self.open.lock().await;
+        open.retain(|id, _| split_id(id).0 != new.id);
+        open.insert(new.id.clone(), Slot::new(db, to));
         Ok(out(&new))
     }
 
@@ -626,8 +677,15 @@ impl App {
     }
 
     /// Writes a connection to the list, and its passwords to the vault.
-    async fn save(&self, id: String, name: String, to: &Value, keep: bool, source: String) -> Result<Saved> {
-        let new = Saved { id, name, to: without_secrets(to)?, keep, source };
+    async fn save(
+        &self,
+        id: String,
+        name: String,
+        to: &Value,
+        (keep, all): (bool, bool),
+        source: String,
+    ) -> Result<Saved> {
+        let new = Saved { id, name, to: without_secrets(to)?, keep, all, source };
         let old = self.saved.lock().await.iter().find(|s| s.id == new.id).map(|s| s.source.clone());
         if old.is_some_and(|old| !old.is_empty() && old != new.source) {
             // What AI tools may do was meant for the other database.
@@ -664,23 +722,30 @@ impl App {
         let missing = asks(&to).into_iter().filter(|(_, value)| value.is_none()).map(|(name, _)| name);
         let missing: Vec<_> = missing.collect();
         if !missing.is_empty() {
-            let id = Some(id.into());
+            let id = Some(split_id(id).0.into());
             return Err(Problem { kind: "asks", id, asks: missing, ..problem("the password is needed") });
         }
         if let (Some(trust), Some(server)) = (trust, to.pointer_mut("/place/ssh/server")) {
             server["trust"] = json!([trust]);
         }
-        let ready = parse(&to)?;
-        let db = until(stop, Box::pin(Database::open(&ready)))
-            .await?
-            .map_err(|e| Problem { id: Some(id.into()), ..e.into() })?;
         let old = self.saved.lock().await.iter().find(|s| s.id == id).cloned();
+        let db = until(stop, Box::pin(reach(&mut to, old.as_ref().is_some_and(|s| s.all))))
+            .await?
+            .map_err(|e| Problem { id: Some(split_id(id).0.into()), ..e })?;
         if let Some(old) = old
             && (old.source != db.source() || typed_in && old.keep)
         {
-            self.save(old.id, old.name, &to, old.keep, db.source().to_owned()).await?;
+            self.save(old.id, old.name, &to, (old.keep, old.all), db.source().to_owned()).await?;
         }
-        self.open.lock().await.insert(id.to_owned(), Slot::new(db, to));
+        let mut open = self.open.lock().await;
+        if let (one, Some(_)) = split_id(id) {
+            // Looking through many databases shouldn't use up the server's connections.
+            open.retain(|other, slot| {
+                let (other, name) = split_id(other);
+                other != one || name.is_none() || slot.open.try_lock().is_err()
+            });
+        }
+        open.insert(id.to_owned(), Slot::new(db, to));
         Ok(())
     }
 
@@ -783,6 +848,19 @@ impl App {
     /// A saved connection, with its passwords if they were remembered. A
     /// password that is needed but missing is `null`.
     async fn stored(&self, id: &str) -> Result<Value> {
+        let (id, name) = split_id(id);
+        let Some(name) = name else { return self.stored_one(id).await };
+        // The open connection knows passwords that aren't remembered.
+        let slot = self.open.lock().await.get(id).cloned();
+        let mut to = match slot {
+            Some(slot) => (*slot.to).clone(),
+            None => self.stored_one(id).await?,
+        };
+        to["link"] = pairbase_core::with_database(to["link"].as_str().unwrap_or_default(), name).into();
+        Ok(to)
+    }
+
+    async fn stored_one(&self, id: &str) -> Result<Value> {
         let saved = self.saved.lock().await.iter().find(|s| s.id == id).cloned();
         let saved = saved.ok_or_else(|| problem("this connection is gone"))?;
         if saved.keep
@@ -903,8 +981,8 @@ fn finished(
 }
 
 /// Says why the saved password didn't help.
-fn not_sent(e: Error, missing: &[&str]) -> Problem {
-    let mut problem = Problem::from(e);
+fn not_sent(e: impl Into<Problem>, missing: &[&str]) -> Problem {
+    let mut problem = e.into();
     if !missing.is_empty() && problem.kind == "error" {
         problem.message +=
             ". The server or user changed, so the saved password wasn't sent there. Type it again";

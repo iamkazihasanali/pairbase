@@ -40,6 +40,46 @@ pub struct Connection {
     pub place: Place,
 }
 
+impl Connection {
+    /// The same way in, to another database.
+    pub(crate) fn to_database(&self, name: &str) -> Self {
+        Self { link: with_database(self.link.text(), name).into(), ..self.clone() }
+    }
+}
+
+/// The server part of a link, its path without the first `/`, and its options.
+fn split(link: &str) -> (&str, &str, &str) {
+    let start = link.find("://").map_or(0, |i| i + 3);
+    let end = link[start..].find(['/', '?', '#']).map_or(link.len(), |i| start + i);
+    let (path, options) = link[end..].split_once('?').unwrap_or((&link[end..], ""));
+    (&link[..end], path.trim_start_matches('/'), options)
+}
+
+/// Whether a link says which database to open.
+pub(crate) fn names_database(link: &str) -> bool {
+    let (_, path, options) = split(link);
+    !path.is_empty() || options.split('&').any(|o| o.strip_prefix("dbname=").is_some_and(|n| !n.is_empty()))
+}
+
+/// This link, leading to another database on the same server.
+pub fn with_database(link: &str, name: &str) -> String {
+    let (server, old, options) = split(link);
+    let mut options: Vec<_> = options
+        .split('&')
+        .filter(|o| !o.is_empty() && !o.starts_with("dbname="))
+        .map(str::to_owned)
+        .collect();
+    // MongoDB looks for the user in the database of the link, unless told otherwise.
+    if link.starts_with("mongodb://")
+        && server.contains('@')
+        && !options.iter().any(|o| o.to_lowercase().starts_with("authsource="))
+    {
+        options.push(format!("authSource={}", if old.is_empty() { "admin" } else { old }));
+    }
+    let options = if options.is_empty() { String::new() } else { format!("?{}", options.join("&")) };
+    format!("{server}/{}{options}", encode(name).replace('/', "%2F"))
+}
+
 /// Where the database is.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -214,6 +254,23 @@ mod tests {
         assert_eq!(encode(path), "/a%20b/%C3%BC%25%3F%23.db");
         assert_eq!(decode(&encode(path)).unwrap(), path);
         assert!(decode("100%").is_err() && decode("%zz").is_err());
+    }
+
+    #[test]
+    fn leads_links_to_another_database() {
+        let to = |link| with_database(link, "a b/c");
+        assert_eq!(
+            to("postgres://u:p@h:1/shop?sslmode=require"),
+            "postgres://u:p@h:1/a%20b%2Fc?sslmode=require"
+        );
+        assert_eq!(to("postgres://h?dbname=shop&x=1"), "postgres://h/a%20b%2Fc?x=1");
+        assert_eq!(to("mysql://u@h"), "mysql://u@h/a%20b%2Fc");
+        // The user is still looked for where it was before.
+        assert_eq!(to("mongodb://u:p@h/shop"), "mongodb://u:p@h/a%20b%2Fc?authSource=shop");
+        assert_eq!(to("mongodb://u:p@h/?w=1"), "mongodb://u:p@h/a%20b%2Fc?w=1&authSource=admin");
+        assert_eq!(to("mongodb://u@h/x?authSource=y"), "mongodb://u@h/a%20b%2Fc?authSource=y");
+        assert!(names_database("postgres://h/x") && names_database("postgres://h?dbname=x"));
+        assert!(!names_database("postgres://h") && !names_database("mongodb://h/?w=1"));
     }
 
     #[test]

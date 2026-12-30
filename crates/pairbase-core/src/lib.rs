@@ -18,7 +18,7 @@ mod ssl;
 mod words;
 
 pub use browse::{Cell, Count, Field, Look, Page, PageRow, Sort, TableInfo, Target};
-pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl};
+pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl, with_database};
 pub use error::{Error, Result};
 pub use journal::{Entry, Journal, State, new_key};
 pub use model::*;
@@ -83,6 +83,48 @@ impl Database {
         }))
     }
 
+    /// Like `open`, but the link doesn't have to name a database. Then it opens
+    /// one that this user may read. Also returns the link to what it opened.
+    pub async fn open_any(to: &Connection) -> Result<(Self, String)> {
+        let link = to.link.text();
+        // These are there from the start. None of them is likely to hold the person's own tables.
+        let usual: &[&str] = match link.split("://").next().unwrap_or_default() {
+            _ if connection::names_database(link) => &[],
+            "postgres" | "postgresql" => &["postgres", "defaultdb"],
+            "mysql" | "mariadb" => &["information_schema"],
+            "mongodb" | "mongodb+srv" => &["admin"],
+            _ => &[],
+        };
+        if usual.is_empty() {
+            return Ok((Self::open(to).await?, link.to_owned()));
+        }
+        let mut refused = None;
+        for name in usual {
+            let first = to.to_database(name);
+            let mut db = match Self::open(&first).await {
+                Ok(db) => db,
+                // Only this database is off limits. A wrong password isn't tried again.
+                Err(e @ Error::NoPermission(_)) => {
+                    refused.get_or_insert(e);
+                    continue;
+                }
+                Err(Error::Database(why)) if why.starts_with("database \"") => {
+                    refused.get_or_insert(Error::Database(why));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            for own in db.databases().await?.iter().filter(|n| !usual.contains(&n.as_str())).take(1) {
+                let own = to.to_database(own);
+                if let Ok(db) = Self::open(&own).await {
+                    return Ok((db, own.link.text().to_owned()));
+                }
+            }
+            return Ok((db, first.link.text().to_owned()));
+        }
+        Err(refused.unwrap_or(Error::NoDatabaseName))
+    }
+
     /// Tests only SSL: that the server can be reached, encrypts, and has the
     /// right certificate. Does not sign in and never sends the password, so a
     /// failure here is never about the user name or password.
@@ -145,6 +187,18 @@ impl Database {
             Kind::Mysql(db) => Some(Stopper(Stop::Mysql(Box::new(db.stopper())))),
             Kind::Sqlite(db) => Some(Stopper(Stop::Sqlite(db.stopper()))),
             Kind::Mongo(_) => None,
+        }
+    }
+
+    /// The databases on this server that this user may open, without the server's own.
+    pub async fn databases(&mut self) -> Result<Vec<String>> {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.databases().await,
+            Kind::Mysql(db) => db.databases().await,
+            Kind::Sqlite(_) => {
+                Err(Error::Unsupported("a list of databases".into(), "a SQLite file holds only one".into()))
+            }
+            Kind::Mongo(db) => db.databases().await,
         }
     }
 

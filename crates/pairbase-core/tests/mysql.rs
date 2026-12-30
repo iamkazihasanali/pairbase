@@ -628,3 +628,15 @@ async fn explains_failed_connections() {
     assert!(matches!(open("mysql://root@db.example/x".into(), None).await, Error::NotLocal(_)));
     assert!(matches!(open(format!("{}?ssl-mode=REQUIRED", s.url), None).await, Error::BadLink(_)));
 }
+
+#[tokio::test]
+async fn lists_databases_and_opens_one_without_a_name() {
+    let mut s = setup(&["CREATE TABLE a (id int PRIMARY KEY)"]).await;
+    let (server, mine) = s.url.rsplit_once('/').unwrap();
+    let all = s.db.databases().await.unwrap();
+    assert!(all.contains(&mine.to_owned()) && !all.contains(&"mysql".into()), "{all:?}");
+    let to = Connection { link: server.into(), password: None, place: Place::Local };
+    let (mut db, link) = Database::open_any(&to).await.unwrap();
+    assert!(!link.ends_with("/information_schema"), "{link}");
+    db.tables().await.unwrap();
+}

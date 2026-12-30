@@ -68,6 +68,22 @@ fn fix_country() -> Value {
 }
 
 #[tokio::test]
+async fn lists_databases_and_opens_one_without_a_name() {
+    let mut s = setup("").await;
+    let server = std::env::var("PAIRBASE_TEST_POSTGRES").unwrap();
+    let mine = s.db.source().rsplit('/').next().unwrap().to_owned();
+    let all = s.db.databases().await.unwrap();
+    assert!(all.contains(&mine) && all.contains(&"postgres".into()), "{all:?}");
+    assert!(!all.iter().any(|n| n.starts_with("template")), "{all:?}");
+    let to = |link: String| Connection { link: link.into(), password: None, place: Place::Local };
+    let (mut db, link) = Database::open_any(&to(server.clone())).await.unwrap();
+    assert!(link.starts_with(&format!("{server}/")) && !link.ends_with("/postgres"), "{link}");
+    db.tables().await.unwrap();
+    let (_, link) = Database::open_any(&to(format!("{server}/{mine}"))).await.unwrap();
+    assert!(link.ends_with(&mine), "a name in the link counts");
+}
+
+#[tokio::test]
 async fn update_preview_apply_undo() {
     let mut s = setup(CUSTOMERS).await;
     let start = s.dump("customers").await;

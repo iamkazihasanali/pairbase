@@ -174,5 +174,8 @@ if [ "$what" = all ] || [ "$what" = postgres ]; then
     -c "CREATE TABLE app_ai_pile (id int PRIMARY KEY)" \
     -c "INSERT INTO app_ai_pile SELECT generate_series(0, 99)" \
     -c "CREATE USER app_viewer" -c "GRANT SELECT ON app_undo TO app_viewer"
+  psql -X -q -v ON_ERROR_STOP=1 "$PAIRBASE_TEST_POSTGRES/postgres" -c 'CREATE DATABASE "other/one"'
+  psql -X -q -v ON_ERROR_STOP=1 "$PAIRBASE_TEST_POSTGRES/other%2Fone" \
+    -c "CREATE TABLE only_here (id int PRIMARY KEY, name text)" -c "INSERT INTO only_here VALUES (1, 'Old')"
   cargo test -p pairbase-app -- --include-ignored
 fi

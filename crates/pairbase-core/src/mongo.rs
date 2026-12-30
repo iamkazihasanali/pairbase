@@ -159,6 +159,13 @@ impl Mongo {
         Ok((database.collection(name), why.map(|why| Error::Unsupported(name.into(), why.into()))))
     }
 
+    pub async fn databases(&self) -> Result<Vec<String>> {
+        let mut names = self.client.list_database_names().authorized_databases(true).await?;
+        names.retain(|n| !matches!(n.as_str(), "admin" | "local" | "config"));
+        names.sort();
+        Ok(names)
+    }
+
     pub async fn tables(&self) -> Result<Vec<TableInfo>> {
         let database = self.client.database(&self.database);
         let found: Vec<_> = database.list_collections().await?.try_collect().await?;
