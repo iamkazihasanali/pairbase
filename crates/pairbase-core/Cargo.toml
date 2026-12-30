@@ -1,0 +1,32 @@
+[package]
+name = "pairbase-core"
+description = "Preview, apply and undo database changes safely"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20"
+futures-util = "0.3.34"
+mongodb = { version = "3.11.0", features = ["socks5-proxy"] }
+mysql_async = { version = "0.37.1", default-features = false, features = ["default-rustls", "client_ed25519", "client_parsec"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "functions", "hooks"] }
+russh = "0.67.1"
+rustls = "0.23"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27"
+thiserror = "2.0.27"
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
+tokio-postgres = "0.7.19"
+tokio-postgres-rustls = "0.14"
+tokio-rustls = "0.26"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio-rustls = "0.26"

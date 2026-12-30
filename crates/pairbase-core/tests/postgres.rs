@@ -1,0 +1,658 @@
+//! Run with `scripts/test.sh`, which starts a throwaway PostgreSQL.
+
+use pairbase_core::*;
+use serde_json::{Value, json};
+use tokio_postgres::{Client, NoTls};
+
+struct Setup {
+    db: Database,
+    /// A second, ordinary connection: the outside world.
+    sql: Client,
+    journal: Journal,
+    _dir: tempfile::TempDir,
+}
+
+/// Each test gets its own database, so tests can run side by side.
+async fn setup(schema: &str) -> Setup {
+    let server = std::env::var("PAIRBASE_TEST_POSTGRES").expect("run these tests with scripts/test.sh");
+    let name = format!("t{}", uuid::Uuid::new_v4().simple());
+    let admin = connect(&format!("{server}/postgres")).await;
+    admin.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
+    let url = format!("{server}/{name}");
+    let sql = connect(&url).await;
+    sql.batch_execute(schema).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    Setup {
+        db: Database::connect(&url).await.unwrap(),
+        sql,
+        journal: Journal::open(dir.path().join("journal")).unwrap(),
+        _dir: dir,
+    }
+}
+
+async fn connect(url: &str) -> Client {
+    let (client, connection) = tokio_postgres::connect(url, NoTls).await.unwrap();
+    tokio::spawn(connection);
+    client
+}
+
+fn change(v: Value) -> Change {
+    serde_json::from_value(v).unwrap()
+}
+
+impl Setup {
+    /// Everything in a table, as one string. `ctid` is left out on purpose.
+    async fn dump(&self, table: &str) -> String {
+        self.sql
+            .query_one(
+                &format!("SELECT coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '') FROM {table} t"),
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
+    async fn apply(&mut self, c: Value) -> Result<Entry> {
+        let preview = self.db.preview(change(c)).await?;
+        self.db.apply(&self.journal, &preview, &Approved::All).await
+    }
+}
+
+const CUSTOMERS: &str = "
+    CREATE TABLE customers (id serial PRIMARY KEY, name text NOT NULL, country text, visits int DEFAULT 0);
+    INSERT INTO customers (name, country) VALUES ('Ana', 'uk'), ('Ben', 'UK'), ('Cy', NULL), ('Di', 'uk');";
+
+fn fix_country() -> Value {
+    json!({"table": "customers", "action": "update",
+           "filter": {"where": [{"field": "country", "is": {"equal": "uk"}}]}, "set": {"country": "UK"}})
+}
+
+#[tokio::test]
+async fn update_preview_apply_undo() {
+    let mut s = setup(CUSTOMERS).await;
+    let start = s.dump("customers").await;
+
+    let preview = s.db.preview(change(fix_country())).await.unwrap();
+    assert_eq!(preview.rows().len(), 2);
+    assert_eq!(s.dump("customers").await, start, "a preview must not write");
+
+    let entry = s.db.apply(&s.journal, &preview, &Approved::All).await.unwrap();
+    assert_eq!(entry.state, State::Applied);
+    assert_ne!(s.dump("customers").await, start);
+
+    let undone = s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(undone.state, State::Undone);
+    assert_eq!(s.dump("customers").await, start);
+    assert!(matches!(s.db.undo(&s.journal, entry.id).await, Err(Error::AlreadyUndone)));
+}
+
+#[tokio::test]
+async fn only_approved_rows_change() {
+    let mut s = setup(CUSTOMERS).await;
+    let preview = s.db.preview(change(fix_country())).await.unwrap();
+    // A row that starts matching after the preview was never approved either.
+    s.sql.batch_execute("INSERT INTO customers (name, country) VALUES ('Eve', 'uk')").await.unwrap();
+    s.db.apply(&s.journal, &preview, &Approved::Only(vec![1])).await.unwrap();
+    let left: i64 =
+        s.sql.query_one("SELECT count(*) FROM customers WHERE country = 'uk'", &[]).await.unwrap().get(0);
+    assert_eq!(left, 2);
+    assert!(matches!(
+        s.db.apply(&s.journal, &preview, &Approved::Only(vec![9])).await,
+        Err(Error::NotInPreview)
+    ));
+}
+
+#[tokio::test]
+async fn refuses_when_a_row_changed_after_the_preview() {
+    let mut s = setup(CUSTOMERS).await;
+    let preview = s.db.preview(change(fix_country())).await.unwrap();
+    s.sql.batch_execute("UPDATE customers SET visits = 7 WHERE id = 4").await.unwrap();
+    let start = s.dump("customers").await;
+    match s.db.apply(&s.journal, &preview, &Approved::All).await {
+        Err(Error::Conflict(keys)) => assert_eq!(keys, [["4"]]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.dump("customers").await, start);
+    assert!(s.journal.list().unwrap().0.is_empty());
+}
+
+#[tokio::test]
+async fn undo_never_overwrites_later_work() {
+    let mut s = setup(CUSTOMERS).await;
+    let entry = s.apply(fix_country()).await.unwrap();
+    s.sql.batch_execute("UPDATE customers SET country = 'GB' WHERE id = 1").await.unwrap();
+    let start = s.dump("customers").await;
+    assert!(matches!(s.db.undo(&s.journal, entry.id).await, Err(Error::Conflict(_))));
+    assert_eq!(s.dump("customers").await, start);
+    assert_eq!(s.journal.get(entry.id).unwrap().state, State::Applied);
+}
+
+#[tokio::test]
+async fn delete_and_undo_restores_every_type_exactly() {
+    let mut s = setup(
+        r#"CREATE TYPE mood AS ENUM ('ok', 'so so');
+        CREATE TYPE pair AS (a int, b text);
+        CREATE DOMAIN short AS varchar(5);
+        CREATE TABLE "Odd ""Table" (
+            id bigint GENERATED ALWAYS AS IDENTITY, part uuid DEFAULT gen_random_uuid(),
+            n numeric(20,5), f float8, r real, b bytea, j json, jb jsonb, ts timestamptz, d date, iv interval,
+            tags text[], m mood, p pair, s short, c char(6), bits bit(4), ip inet, rng int4range, x xml,
+            "strange ""col" text, twice bigint GENERATED ALWAYS AS (id * 2) STORED,
+            PRIMARY KEY (id, part));
+        INSERT INTO "Odd ""Table" (n, f, r, b, j, jb, ts, d, iv, tags, m, p, s, c, bits, ip, rng, x, "strange ""col") VALUES
+            (12345.67891, 0.1::float8 + 0.2, 1e-30, '\x00ff27', '{"b":1,  "a":1, "a":2}', '{"k":[1,null]}',
+             '2026-03-29 01:30:00.123456+00', 'infinity', '1 mon -2 days 03:00:00.5', '{"a,b",NULL,"q\"x",""}',
+             'so so', '(1,"x,y")', 'héllo', 'ab', '1010', '10.0.0.1/8', '[1,5)', '<a> b </a>', E'line\n\ttab \\ ''q'' 🐘'),
+            ('NaN', '-infinity', '-0', '', 'null', 'null', '-infinity', '0044-03-15 BC', '0', '{}',
+             'ok', '(,)', '', '', '0000', '::1', 'empty', NULL, ''),
+            (NULL, 'NaN', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"#,
+    )
+    .await;
+    let table = r#""Odd ""Table""#;
+    let start = s.dump(table).await;
+    let entry =
+        s.apply(json!({"table": "Odd \"Table", "action": "delete", "filter": "all_rows"})).await.unwrap();
+    assert_eq!(s.dump(table).await, "");
+    let undone = s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(s.dump(table).await, start);
+    assert!(undone.also_changed.is_empty());
+}
+
+#[tokio::test]
+async fn insert_and_undo() {
+    let mut s = setup(CUSTOMERS).await;
+    let start = s.dump("customers").await;
+    let entry = s
+        .apply(json!({"table": "customers", "action": "insert",
+                      "rows": [{"name": "Flo"}, {"name": "Gus", "visits": 3, "country": null}]}))
+        .await
+        .unwrap();
+    assert_eq!(entry.rows[0].key, ["5"]);
+    assert!(s.dump("customers").await.contains("(5,Flo,,0)"), "defaults are filled in");
+    s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(s.dump("customers").await, start);
+}
+
+const ORDERS: &str = "
+    CREATE TABLE customers (id int PRIMARY KEY, name text);
+    CREATE TABLE orders (id int PRIMARY KEY, customer int REFERENCES customers ON DELETE CASCADE);
+    INSERT INTO customers VALUES (1, 'Ana'), (2, 'Ben'); INSERT INTO orders VALUES (10, 1);";
+
+#[tokio::test]
+async fn refuses_a_delete_that_cascades() {
+    let mut s = setup(ORDERS).await;
+    let delete = |id: i32| {
+        json!({"table": "customers", "action": "delete",
+               "filter": {"where": [{"field": "id", "is": {"equal": id}}]}})
+    };
+    match s.apply(delete(1)).await {
+        Err(Error::SideEffects(what)) => assert_eq!(what, "public.orders"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.dump("orders").await, "(10,1)");
+    assert_eq!(s.dump("customers").await, "(1,Ana)\n(2,Ben)");
+    s.apply(delete(2)).await.expect("a customer without orders is fine, even straight afterwards");
+}
+
+#[tokio::test]
+async fn refuses_triggers_that_write_elsewhere_even_deferred_ones() {
+    for kind in ["TRIGGER log AFTER UPDATE", "CONSTRAINT TRIGGER log AFTER UPDATE"] {
+        let deferred = if kind.starts_with("CON") { "DEFERRABLE INITIALLY DEFERRED" } else { "" };
+        let on = kind.replace("UPDATE", "UPDATE ON customers");
+        let mut s = setup(&format!(
+            "{CUSTOMERS} CREATE TABLE log (what text);
+             CREATE FUNCTION log() RETURNS trigger LANGUAGE plpgsql AS
+             $$BEGIN INSERT INTO public.log VALUES (OLD.name); RETURN NEW; END$$;
+             CREATE {on} {deferred} FOR EACH ROW EXECUTE FUNCTION log();"
+        ))
+        .await;
+        let start = s.dump("customers").await;
+        assert!(matches!(s.apply(fix_country()).await, Err(Error::SideEffects(t)) if t == "public.log"));
+        assert_eq!(s.dump("customers").await, start);
+        assert_eq!(s.dump("log").await, "");
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_trigger_that_touches_other_rows_of_the_same_table() {
+    let mut s = setup(&format!(
+        "{CUSTOMERS} CREATE FUNCTION bump() RETURNS trigger LANGUAGE plpgsql AS
+         $$BEGIN IF pg_trigger_depth() = 1 THEN UPDATE customers SET visits = visits + 1 WHERE id = 3; END IF;
+         RETURN NULL; END$$;
+         CREATE TRIGGER bump AFTER UPDATE ON customers FOR EACH ROW EXECUTE FUNCTION bump();"
+    ))
+    .await;
+    let start = s.dump("customers").await;
+    assert!(matches!(s.apply(fix_country()).await, Err(Error::SideEffects(_))));
+    assert_eq!(s.dump("customers").await, start);
+}
+
+#[tokio::test]
+async fn reports_columns_kept_by_a_trigger() {
+    let mut s = setup(&format!(
+        "{CUSTOMERS} ALTER TABLE customers ADD touched timestamptz DEFAULT '2020-01-01';
+         CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS
+         $$BEGIN NEW.touched = clock_timestamp(); RETURN NEW; END$$;
+         CREATE TRIGGER touch BEFORE UPDATE ON customers FOR EACH ROW EXECUTE FUNCTION touch();"
+    ))
+    .await;
+    let entry = s.apply(fix_country()).await.unwrap();
+    assert_eq!(entry.also_changed, ["touched"]);
+    let undone = s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(undone.also_changed, ["touched"], "says honestly what did not go back");
+    assert!(s.dump("customers").await.contains("(1,Ana,uk,"));
+}
+
+#[tokio::test]
+async fn refuses_when_a_trigger_alters_the_approved_value() {
+    let mut s = setup(&format!(
+        "{CUSTOMERS} CREATE FUNCTION low() RETURNS trigger LANGUAGE plpgsql AS
+         $$BEGIN NEW.country = NEW.country || '!'; RETURN NEW; END$$;
+         CREATE TRIGGER low BEFORE UPDATE ON customers FOR EACH ROW EXECUTE FUNCTION low();"
+    ))
+    .await;
+    let start = s.dump("customers").await;
+    assert!(matches!(s.apply(fix_country()).await, Err(Error::ResultDiffers)));
+    assert_eq!(s.dump("customers").await, start);
+}
+
+#[tokio::test]
+async fn undo_of_a_delete_fails_cleanly_if_the_key_is_taken() {
+    let mut s = setup(CUSTOMERS).await;
+    let entry = s
+        .apply(json!({"table": "customers", "action": "delete",
+                      "filter": {"where": [{"field": "name", "is": {"equal": "Ana"}}]}}))
+        .await
+        .unwrap();
+    s.sql.batch_execute("INSERT INTO customers VALUES (1, 'New Ana')").await.unwrap();
+    assert!(matches!(s.db.undo(&s.journal, entry.id).await, Err(Error::Conflict(_))));
+    s.sql.batch_execute("DELETE FROM customers WHERE id = 1").await.unwrap();
+    s.db.undo(&s.journal, entry.id).await.expect("works once the way is clear");
+}
+
+#[tokio::test]
+async fn preview_shows_rounding_and_the_database_refuses_long_text() {
+    let mut s = setup(
+        "CREATE TABLE p (id int PRIMARY KEY, price numeric(8,2), code varchar(3));
+                       INSERT INTO p VALUES (1, 5, 'abc')",
+    )
+    .await;
+    let set =
+        |k: &str, v: Value| json!({"table": "p", "action": "update", "filter": "all_rows", "set": {k: v}});
+    let preview = s.db.preview(change(set("price", json!(9.999)))).await.unwrap();
+    match preview.rows()[0].after.as_ref().unwrap() {
+        Image::Row(row) => assert_eq!(row["price"].as_deref(), Some("10.00")),
+        other => panic!("{other:?}"),
+    }
+    s.db.apply(&s.journal, &preview, &Approved::All).await.unwrap();
+    assert!(matches!(s.apply(set("code", json!("abcdef"))).await, Err(Error::Database(_))));
+}
+
+#[tokio::test]
+async fn values_and_names_cannot_become_commands() {
+    let mut s = setup(CUSTOMERS).await;
+    let evil = "x'; DROP TABLE customers; --";
+    s.apply(json!({"table": "customers", "action": "update",
+                   "filter": {"where": [{"field": "id", "is": {"equal": 1}}]}, "set": {"name": evil}}))
+        .await
+        .unwrap();
+    assert!(s.dump("customers").await.contains(evil));
+    for bad in [
+        json!({"table": "customers; DROP TABLE customers", "action": "delete", "filter": "all_rows"}),
+        json!({"table": "customers", "action": "update", "filter": "all_rows", "set": {"name\" = '', \"country": "x"}}),
+    ] {
+        assert!(matches!(s.apply(bad).await, Err(Error::NotFound(_))));
+    }
+}
+
+#[tokio::test]
+async fn refuses_what_it_cannot_undo() {
+    let mut s = setup(
+        "CREATE TABLE nokey (a int); INSERT INTO nokey VALUES (1);
+         CREATE TABLE base (id int PRIMARY KEY); CREATE VIEW v AS SELECT * FROM base;
+         CREATE TABLE split (id int PRIMARY KEY) PARTITION BY RANGE (id);
+         CREATE TABLE secret (id int PRIMARY KEY); ALTER TABLE secret ENABLE ROW LEVEL SECURITY;",
+    )
+    .await;
+    for table in ["nokey", "v", "split", "secret"] {
+        let r = s.apply(json!({"table": table, "action": "delete", "filter": "all_rows"})).await;
+        assert!(matches!(r, Err(Error::Unsupported(..))), "{table}: {r:?}");
+    }
+    let r = s.apply(json!({"table": "base", "action": "delete", "filter": {"where": []}})).await;
+    assert!(matches!(r, Err(Error::NoFilter)));
+    let r =
+        s.apply(json!({"table": "base", "action": "update", "filter": "all_rows", "set": {"id": 2}})).await;
+    assert!(matches!(r, Err(Error::Unsupported(..))));
+}
+
+#[tokio::test]
+async fn handles_many_rows() {
+    let mut s = setup("CREATE TABLE big (id int PRIMARY KEY, v int); INSERT INTO big SELECT g, 0 FROM generate_series(1, 10000) g").await;
+    let start = s.dump("big").await;
+    let set = json!({"table": "big", "action": "update", "filter": "all_rows", "set": {"v": 1}});
+    let entry = s.apply(set.clone()).await.unwrap();
+    s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(s.dump("big").await, start);
+    s.sql.batch_execute("INSERT INTO big VALUES (0, 0)").await.unwrap();
+    assert!(matches!(s.apply(set).await, Err(Error::TooManyRows(_))));
+}
+
+#[tokio::test]
+async fn undo_needs_the_same_database_and_survives_a_restart() {
+    let mut s = setup(CUSTOMERS).await;
+    let mut other = setup(CUSTOMERS).await;
+    let start = s.dump("customers").await;
+    let entry = s.apply(fix_country()).await.unwrap();
+    assert!(matches!(other.db.undo(&s.journal, entry.id).await, Err(Error::WrongDatabase)));
+    // A new journal and connection stand in for closing and reopening the app.
+    let journal = Journal::open(s._dir.path().join("journal")).unwrap();
+    let server = std::env::var("PAIRBASE_TEST_POSTGRES").unwrap();
+    let name = s.db.source().rsplit('/').next().unwrap().to_owned();
+    let mut db = Database::connect(&format!("{server}/{name}")).await.unwrap();
+    db.undo(&journal, entry.id).await.unwrap();
+    assert_eq!(s.dump("customers").await, start);
+}
+
+#[tokio::test]
+async fn a_change_is_dropped_if_its_undo_record_cannot_be_saved() {
+    let mut s = setup(CUSTOMERS).await;
+    let start = s.dump("customers").await;
+    let preview = s.db.preview(change(fix_country())).await.unwrap();
+    std::fs::remove_dir_all(s._dir.path().join("journal")).unwrap();
+    assert!(matches!(s.db.apply(&s.journal, &preview, &Approved::All).await, Err(Error::Journal(_))));
+    assert_eq!(s.dump("customers").await, start);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn undo_records_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = setup(CUSTOMERS).await;
+    s.apply(fix_country()).await.unwrap();
+    let dir = s._dir.path().join("journal");
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    for f in std::fs::read_dir(&dir).unwrap() {
+        assert_eq!(mode(&f.unwrap().path()), 0o600);
+    }
+}
+
+#[tokio::test]
+async fn refuses_databases_elsewhere() {
+    for url in [
+        "postgres://u:p@db.example.com/shop",
+        "postgres://u@localhost/shop?hostaddr=203.0.113.5",
+        "mongodb://db.example.com/shop",
+    ] {
+        assert!(matches!(Database::connect(url).await, Err(Error::NotLocal(_))), "{url}");
+    }
+    assert!(matches!(Database::connect("redis://localhost").await, Err(Error::UnknownLink)));
+}
+
+fn look(v: Value) -> Look {
+    serde_json::from_value(v).unwrap()
+}
+
+/// One column of a page, as text.
+fn column(page: &Page, name: &str) -> Vec<String> {
+    let i = page.fields.iter().position(|f| f.name == name).unwrap();
+    page.rows.iter().map(|r| r.cells[i].text.clone().unwrap_or("-".into())).collect()
+}
+
+const SHOP: &str = "
+    CREATE TYPE size AS ENUM ('small', 'large');
+    CREATE TABLE makers (id int PRIMARY KEY, name text);
+    CREATE TABLE items (id serial PRIMARY KEY, name text, price numeric(8,2), big size, maker int REFERENCES makers,
+                        twice numeric GENERATED ALWAYS AS (price * 2) STORED, extra json);
+    INSERT INTO makers VALUES (1, 'Oak');
+    INSERT INTO items (name, price, big, maker) VALUES
+        ('Lamp', 10, 'small', 1), ('50% lamp', 5, 'large', NULL), ('Chair', 20, NULL, 1), (NULL, 20, NULL, 1);
+    CREATE SCHEMA other; CREATE TABLE other.\"Odd \"\"name\" (a text);
+    INSERT INTO other.\"Odd \"\"name\" VALUES (repeat('é', 1000));
+    CREATE VIEW cheap AS SELECT * FROM items WHERE price < 11;";
+
+#[tokio::test]
+async fn lists_and_describes_tables() {
+    let mut s = setup(SHOP).await;
+    let tables = s.db.tables().await.unwrap();
+    let names: Vec<_> = tables.iter().map(|t| (t.schema.as_deref().unwrap(), &*t.name, t.view)).collect();
+    assert_eq!(
+        names,
+        [
+            ("public", "cheap", true),
+            ("public", "items", false),
+            ("public", "makers", false),
+            ("other", "Odd \"name", false)
+        ]
+    );
+    let page = s.db.browse(&look(json!({"table": "items", "limit": 10}))).await.unwrap();
+    assert_eq!(page.locked, None);
+    let field = |n: &str| page.fields.iter().find(|f| f.name == n).unwrap();
+    assert!(field("id").key && field("id").has_default && !field("id").generated);
+    assert!(field("name").text && field("name").can_be_empty);
+    assert_eq!(field("price").kind, "numeric(8,2)");
+    assert_eq!(field("big").choices, ["small", "large"]);
+    assert!(field("twice").generated && !field("extra").ordered);
+    let to = field("maker").points_to.as_ref().unwrap();
+    assert_eq!((&*to.schema, &*to.table, &*to.field), ("public", "makers", "id"));
+
+    // A view and a table without a key can be read, but not changed.
+    let view = s.db.browse(&look(json!({"table": "cheap", "limit": 10}))).await.unwrap();
+    assert_eq!(view.rows.len(), 2);
+    assert!(view.locked.is_some() && view.rows[0].key.is_empty());
+    let mut odd = look(json!({"schema": "other", "table": "Odd \"name", "limit": 10}));
+    let page = s.db.browse(&odd).await.unwrap();
+    assert!(page.locked.unwrap().contains("primary key"));
+    assert!(page.rows[0].cells[0].cut, "long values are shortened");
+    odd.full = true;
+    let page = s.db.browse(&odd).await.unwrap();
+    assert_eq!(page.rows[0].cells[0].text.as_ref().unwrap().chars().count(), 1000);
+}
+
+#[tokio::test]
+async fn sorts_filters_searches_and_pages() {
+    let mut s = setup(SHOP).await;
+    let mut ids = async |v: Value| {
+        let mut v = v;
+        v["table"] = "items".into();
+        if v.get("limit").is_none() {
+            v["limit"] = 10.into();
+        }
+        let page = s.db.browse(&look(v.clone())).await.unwrap();
+        let count = s.db.count(&look(v)).await.unwrap();
+        (column(&page, "id").join(" "), page.more, count.rows)
+    };
+    // Rows with the same price keep one fixed order.
+    assert_eq!(ids(json!({"sort": [{"field": "price", "down": true}]})).await.0, "3 4 1 2");
+    assert_eq!(ids(json!({"limit": 3})).await, ("1 2 3".into(), true, 4));
+    assert_eq!(ids(json!({"limit": 3, "offset": 3})).await, ("4".into(), false, 4));
+    let where_ = |c: Value| json!({"conditions": c});
+    assert_eq!(ids(where_(json!([{"field": "name", "is": {"contains": "LAMP"}}]))).await.0, "1 2");
+    assert_eq!(ids(where_(json!([{"field": "name", "is": {"contains": "0%"}}]))).await.0, "2");
+    assert_eq!(ids(where_(json!([{"field": "name", "is": {"contains": "_"}}]))).await.0, "");
+    assert_eq!(ids(where_(json!([{"field": "name", "is": "empty"}]))).await.0, "4");
+    let two = json!([{"field": "price", "is": {"less": "6"}}, {"field": "price", "is": {"equal": "20.0"}}]);
+    assert_eq!(ids(json!({"conditions": two, "any": true})).await.0, "2 3 4");
+    assert_eq!(ids(json!({"conditions": two})).await, ("".into(), false, 0));
+    assert_eq!(ids(json!({"search": "small"})).await.0, "1");
+    assert_eq!(ids(json!({"search": "'; DROP TABLE items; --"})).await.0, "");
+    assert_eq!(ids(json!({"keys": [["2"], ["4"], ["99"]]})).await.0, "2 4");
+
+    let wrong = json!({"table": "items", "conditions": [{"field": "price", "is": {"less": "abc"}}]});
+    assert!(s.db.browse(&look(wrong)).await.unwrap_err().to_string().contains("invalid input syntax"));
+    let odd = json!({"table": "items", "sort": [{"field": "id; DROP TABLE items"}]});
+    assert!(matches!(s.db.browse(&look(odd)).await, Err(Error::NotFound(_))));
+}
+
+#[tokio::test]
+async fn queries_only_read() {
+    let mut s = setup(SHOP).await;
+    let page = s.db.query("SELECT id, name AS id FROM items ORDER BY 1 DESC; ", false).await.unwrap();
+    assert_eq!(page.rows.len(), 4);
+    assert_eq!(page.fields.len(), 2);
+    assert_eq!(s.db.query("SELECT 1 -- note", false).await.unwrap().rows.len(), 1);
+    assert!(s.db.query("SELECT generate_series(1, 9999)", false).await.unwrap().more);
+
+    let before = s.dump("items").await;
+    s.sql
+        .batch_execute("CREATE FUNCTION wipe() RETURNS int LANGUAGE sql AS 'DELETE FROM items; SELECT 1'")
+        .await
+        .unwrap();
+    for bad in [
+        "DELETE FROM items",
+        "DELETE FROM items RETURNING id",
+        "WITH x AS (DELETE FROM items RETURNING id) SELECT * FROM x",
+        "SELECT 1; DELETE FROM items",
+        "SELECT 1) q(c0); DELETE FROM items; --",
+        "COMMIT",
+        "SET transaction_read_only = off",
+        "SELECT wipe()",
+        "SELECT set_config('transaction_read_only', 'off', true), wipe()",
+        "",
+    ] {
+        assert!(s.db.query(bad, false).await.is_err(), "{bad}");
+        assert_eq!(s.dump("items").await, before, "{bad}");
+    }
+    assert_eq!(s.db.query("SELECT 1", false).await.unwrap().rows.len(), 1, "still usable afterwards");
+}
+
+#[tokio::test]
+async fn edits_different_rows_together() {
+    let mut s = setup(SHOP).await;
+    let start = s.dump("items").await;
+    let edit = json!({"table": "items", "action": "edit", "rows": [
+        {"key": ["1"], "set": {"name": "Desk lamp"}},
+        {"key": ["2"], "set": {"price": "7.005", "name": null}},
+        {"key": ["3"], "set": {"name": "Chair"}}]});
+    let preview = s.db.preview(change(edit.clone())).await.unwrap();
+    assert_eq!(preview.rows().len(), 2, "a row that stays the same is left out");
+    assert_eq!(s.dump("items").await, start);
+    let entry = s.db.apply(&s.journal, &preview, &Approved::All).await.unwrap();
+    let page = s.db.browse(&look(json!({"table": "items", "limit": 10}))).await.unwrap();
+    assert_eq!(column(&page, "name"), ["Desk lamp", "-", "Chair", "-"]);
+    assert_eq!(column(&page, "price"), ["10.00", "7.01", "20.00", "20.00"]);
+    s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(s.dump("items").await, start);
+
+    // Someone else changes one of the rows after the preview.
+    let preview = s.db.preview(change(edit)).await.unwrap();
+    s.sql.batch_execute("UPDATE items SET price = 1 WHERE id = 1").await.unwrap();
+    let now = s.dump("items").await;
+    assert!(matches!(s.db.apply(&s.journal, &preview, &Approved::All).await, Err(Error::Conflict(_))));
+    assert_eq!(s.dump("items").await, now);
+
+    for bad in [
+        json!([]),
+        json!([{"key": ["1"], "set": {}}]),
+        json!([{"key": ["1"], "set": {"id": "5"}}]),
+        json!([{"key": ["1"], "set": {"twice": "5"}}]),
+        json!([{"key": ["99"], "set": {"name": "x"}}]),
+        json!([{"key": [], "set": {"name": "x"}}]),
+        json!([{"key": ["1"], "set": {"name": "x"}}, {"key": ["1"], "set": {"name": "y"}}]),
+    ] {
+        let bad = json!({"table": "items", "action": "edit", "rows": bad});
+        assert!(s.db.preview(change(bad.clone())).await.is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn deletes_and_updates_chosen_rows() {
+    let mut s = setup(SHOP).await;
+    let start = s.dump("items").await;
+    let keys = json!({"keys": [["1"], ["3"]]});
+    let entry = s.apply(json!({"table": "items", "action": "delete", "filter": keys})).await.unwrap();
+    assert_eq!(entry.rows.len(), 2);
+    s.db.undo(&s.journal, entry.id).await.unwrap();
+    assert_eq!(s.dump("items").await, start);
+    let same = json!({"table": "items", "action": "update", "filter": keys, "set": {"big": "large"}});
+    assert_eq!(s.apply(same).await.unwrap().rows.len(), 2);
+    let none = json!({"table": "items", "action": "delete", "filter": {"keys": []}});
+    assert!(matches!(s.db.preview(change(none)).await, Err(Error::NoFilter)));
+}
+
+#[tokio::test]
+async fn keys_of_two_columns_work() {
+    let mut s = setup(
+        "CREATE TABLE pairs (a text, b timestamptz, n int, PRIMARY KEY (a, b));
+         INSERT INTO pairs VALUES ('x,\"y\"', '2024-01-02 03:04:05.6+00', 1), ('x', '2024-01-02', 2)",
+    )
+    .await;
+    let page = s.db.browse(&look(json!({"table": "pairs", "limit": 10}))).await.unwrap();
+    let row = page.rows.iter().find(|r| r.key[0] != "x").unwrap();
+    let edit = json!({"table": "pairs", "action": "edit", "rows": [{"key": row.key, "set": {"n": "9"}}]});
+    s.apply(edit).await.unwrap();
+    let found = s.db.browse(&look(json!({"table": "pairs", "keys": [row.key], "limit": 5}))).await.unwrap();
+    assert_eq!(column(&found, "n"), ["9"]);
+}
+
+#[tokio::test]
+async fn is_not_includes_empty_values() {
+    let mut s = setup(
+        "CREATE TABLE n (id int PRIMARY KEY, a text); INSERT INTO n VALUES (1, 'x'), (2, 'y'), (3, NULL)",
+    )
+    .await;
+    let look = |is: Value| {
+        serde_json::from_value::<Look>(
+            json!({"table": "n", "limit": 9, "conditions": [{"field": "a", "is": is}]}),
+        )
+        .unwrap()
+    };
+    assert_eq!(s.db.browse(&look(json!({"not_equal": "x"}))).await.unwrap().rows.len(), 2);
+    assert_eq!(s.db.count(&look(json!({"not_equal": "x"}))).await.unwrap().rows, 2);
+    assert_eq!(s.db.browse(&look(json!({"equal": "x"}))).await.unwrap().rows.len(), 1);
+}
+
+#[tokio::test]
+async fn queries_can_explain_and_give_whole_values() {
+    let mut s = setup("CREATE TABLE w (id int PRIMARY KEY, a text); INSERT INTO w VALUES (1, 'x'), (2, repeat('é', 1000)), (3, NULL)").await;
+    let page = s.db.query("explain select * from w", false).await.unwrap();
+    assert!(page.fields.len() == 1 && page.rows[0].cells[0].text.as_ref().unwrap().contains("on w"));
+    let page = s.db.query("/* a */ SHOW server_version;", false).await.unwrap();
+    assert_eq!(page.rows.len(), 1);
+    // Some functions act even in a read-only transaction.
+    for acts in [
+        "SELECT pg_reload_conf()",
+        "select 1, PG_Catalog.\"pg_terminate_backend\" (1)",
+        "SELECT pg_advisory_lock(1)",
+        "EXPLAIN ANALYZE SELECT pg_reload_conf()",
+    ] {
+        assert!(matches!(s.db.query(acts, false).await, Err(Error::Acts(_))), "{acts}");
+        assert!(matches!(s.db.query_value(acts, 0, 0).await, Err(Error::Acts(_))), "{acts}");
+    }
+    assert!(s.db.query("SELECT 'pg_reload_conf' a, pg_backend_pid(), lower('X')", false).await.is_ok());
+    // Still read-only and only one statement at a time.
+    for bad in [
+        "EXPLAIN ANALYZE DELETE FROM w",
+        "SHOW server_version; DELETE FROM w",
+        "EXPLAIN SELECT 1; COMMIT; DELETE FROM w",
+    ] {
+        assert!(s.db.query(bad, false).await.is_err(), "{bad}");
+    }
+    assert_eq!(s.db.query("SELECT * FROM w", false).await.unwrap().rows.len(), 3);
+
+    let sql = "SELECT * FROM w ORDER BY id -- all";
+    assert!(s.db.query(sql, false).await.unwrap().rows[1].cells[1].cut);
+    let whole = Some("é".repeat(1000));
+    assert_eq!(s.db.query_value(sql, 1, 1).await.unwrap(), whole);
+    assert_eq!(s.db.query_value(sql, 2, 1).await.unwrap(), None);
+    assert!(s.db.query_value(sql, 9, 1).await.is_err() && s.db.query_value(sql, 1, 9).await.is_err());
+    assert!(s.db.query_value("SELECT 1) q; DELETE FROM w; SELECT (1", 0, 0).await.is_err());
+    assert_eq!(s.db.query(sql, true).await.unwrap().rows[1].cells[1].text, whole);
+    let page = s.db.query("SELECT generate_series(1, 2000)", true).await.unwrap();
+    assert!(page.rows.len() == 2000 && !page.more);
+}
+
+#[tokio::test]
+async fn a_busy_connection_can_be_stopped() {
+    let mut s = setup("").await;
+    assert!(s.db.answers().await);
+    let stopper = s.db.stopper().unwrap();
+    let started = std::time::Instant::now();
+    let stop = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        stopper.stop().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(s.db.query("SELECT pg_sleep(20)", false), stop);
+    assert!(matches!(done, Err(Error::Stopped)) && started.elapsed().as_secs() < 3);
+    assert_eq!(s.db.query("SELECT 1", false).await.unwrap().rows.len(), 1);
+}

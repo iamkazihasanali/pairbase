@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pairbase database mockup</title>
+<meta name="claude:search" content="Clickable mockup of a desktop database app, similar to a database GUI or SQL client. A person connects a database, connects an AI coding tool, then reviews, approves and undoes the changes that tool wants to make. Compact near-black screens in the style of modern developer tools, with a command menu, keyboard shortcuts, a diff view, and a drawn yellow patch cable that plugs in as each connection step passes. All data is made up.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Design process: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0 */
+:root{color-scheme:dark;--back:light-dark(#f4f4f5,#060607);--bg:light-dark(#fff,#0e0f10);--pit:light-dark(#f4f4f5,#08090a);--up:light-dark(#efeff1,#1b1c1e);--hov:light-dark(#f7f7f8,#141517);--ink:light-dark(#17181a,#f3f4f5);--two:light-dark(#55585e,#a5a8ae);--mute:light-dark(#696c73,#83868d);--line:light-dark(#17181a17,#ffffff14);--edge:light-dark(#17181a2b,#ffffff26);--cable:#ffd21f;--cabled:#c99700;--tint:light-dark(#fff0a8,#ffd21f1c);--tinted:light-dark(#17181a,#ffdf66);--bad:light-dark(#b3261e,#ff8f86);--badt:light-dark(#fdeceb,#ff6b601a);--ok:light-dark(#18794e,#6fd3a0);--okt:light-dark(#e6f6ed,#3ecf8e1a);
+--m1:light-dark(#fff,#6c6d72);--m2:light-dark(#d3d3d6,#4a4b50);--m3:light-dark(#a5a6ab,#313236);--hole:light-dark(#2a2a2c,#050506);--plug:light-dark(#18181a,#e8e8ea);--ease:cubic-bezier(.22,1,.36,1);--mono:"Geist Mono",ui-monospace,monospace}
+:root.light{color-scheme:light}
+*,::before{box-sizing:border-box;min-width:0}
+html,body{height:100%}*{scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+body{margin:0;background:var(--back);color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;display:grid;grid-template:minmax(0,1fr)/240px minmax(0,1fr)}
+body.setup{grid-template:auto minmax(0,1fr)/minmax(0,1fr);background:var(--bg)}
+h1,h2,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
+h2{font-size:14px;line-height:20px;font-weight:500}b{font-weight:500}
+button,input,select{font:inherit;color:inherit}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+button{cursor:pointer;min-height:32px;border:1px solid var(--edge);background:var(--hov);border-radius:8px;padding:4px 12px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background-color .15s var(--ease),border-color .15s var(--ease),transform .15s var(--ease)}
+button:hover{background:var(--up)}button:active{transform:scale(.98)}button:disabled{opacity:.45;cursor:default;transform:none}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}.go:hover{background:light-dark(#3a3c40,#d5d7da);border-color:transparent}
+.quiet{border-color:transparent;background:none;color:var(--two)}
+kbd{font:12px/16px Inter,system-ui,sans-serif;border:1px solid var(--edge);border-radius:4px;padding:0 4px;color:var(--mute)}.go kbd{color:inherit;border-color:light-dark(#ffffff4d,#00000033)}
+.logo{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}.logo svg{width:20px;height:20px}
+/* setup */
+#bar{display:none}
+.setup #bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;padding:8px 20px;min-height:52px;border-bottom:1px solid var(--line)}
+.setup nav{display:none}#bar>button{justify-self:end}
+#prog{display:flex;gap:8px;align-items:center;color:var(--mute);font-size:13px}
+#prog li{display:flex;align-items:center;gap:8px}#prog li+li::before{content:"";width:28px;height:2px;border-radius:1px;background:var(--edge)}
+#prog .now{color:var(--ink);font-weight:500}#prog .done{color:var(--two)}#prog li.lit::before{background:var(--cable)}
+.setup main{margin:0;border:0;border-radius:0}
+/* The form scrolls, the picture stays. The picture only scrolls if the window is too short for it */
+.set{--pad:clamp(20px,4vw,64px);display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) clamp(320px,32%,420px);height:100%}
+.ask{container-type:inline-size;scrollbar-gutter:stable;padding:clamp(24px,7vh,64px) max(var(--pad),calc(50% - 260px)) 24px;display:grid;gap:20px;align-content:start}.ask .top{margin:0}.ask h1{font-size:20px;line-height:28px}
+.ask .go{padding:4px 16px}
+.pit{background:var(--pit);border-left:1px solid var(--line);padding:24px;display:grid;align-content:safe center;gap:24px}
+.f{display:grid;grid-template-columns:128px minmax(0,1fr);gap:4px 12px;align-items:center}.lab{display:flex;align-items:center;gap:2px;font-weight:500;font-size:13px;color:var(--two)}.lab:empty{display:none}.ctl{grid-column:2;min-width:0;display:grid;gap:6px}.ctl .row{gap:4px 8px}
+@container(max-width:420px){.f{grid-template-columns:minmax(0,1fr)}.ctl{grid-column:1}.grpf{gap:14px}}
+.info{border:0;background:none;padding:0;width:24px;min-height:24px;margin:-2px 0;color:var(--mute);cursor:help}.info:hover{background:none;color:var(--ink)}.info .i{width:14px;height:14px}
+#tip{position:fixed;z-index:6;max-width:min(260px,calc(100vw - 24px));padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:light-dark(#fff,#1b1c1e);font-size:13px;line-height:18px;box-shadow:0 8px 24px #00000033;pointer-events:none}#tip[hidden]{display:none}
+.pick{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:2px;background:var(--hov);border:1px solid var(--line);padding:2px;border-radius:9px}
+.pick label{position:relative;display:grid;place-items:center;text-align:center;min-height:26px;border-radius:6px;cursor:pointer;color:var(--two);font-weight:500;font-size:13px;line-height:16px;padding:4px;transition:background-color .15s var(--ease)}.pick label:hover{color:var(--ink)}
+.pick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.pick label:has(:checked){background:light-dark(#fff,#2a2b2e);color:var(--ink);box-shadow:0 0 0 1px var(--line),0 1px 2px #0000001f}
+.pick label:has(:focus-visible){outline:2px solid var(--ink);outline-offset:1px}
+.hint{color:var(--mute);font-size:13px}.hint .err{color:var(--bad);font-weight:500}
+input[type=text],input[type=password],select{min-height:32px;border:1px solid var(--edge);border-radius:8px;background:var(--hov);padding:4px 12px;width:100%}
+.f input[type=text],.f input[type=password]{font:13px/20px var(--mono)}
+::placeholder{color:var(--mute);opacity:1;font-family:Inter,system-ui,sans-serif}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) 72px;grid-auto-flow:column;grid-auto-columns:auto;gap:8px}
+.file{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.got{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;border:1px solid var(--ok);border-radius:8px;background:var(--okt);padding:0 0 0 10px}.got>svg{color:var(--ok);flex:none}.got span{font:500 13px/20px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.got small,.got button{flex:none}.got small{color:var(--ok);font-size:13px;margin-left:auto}.got button{padding:0 9px;min-height:30px}
+.tabs2{display:flex;gap:20px;border-bottom:1px solid var(--line)}.tabs2 button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:4px 2px;margin-bottom:-1px;min-height:36px;color:var(--mute)}.tabs2 button:hover{color:var(--ink)}.tabs2 button:active{transform:none}.tabs2 [aria-selected=true]{color:var(--ink);border-color:var(--cable)}.tabs2 .bad{color:var(--bad);border-color:var(--bad)}
+.grpf{display:grid;gap:10px}.grpf[hidden]{display:none}.tickl{display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px}
+.ask .link{border:0;background:none;padding:0;min-height:24px;justify-self:start;font-size:13px;color:var(--two);text-decoration:underline;text-underline-offset:3px}.ask .link:hover{color:var(--ink)}
+.term{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--hov)}.term>div{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 4px 14px;border-bottom:1px solid var(--line);color:var(--mute);font-size:13px}.term button{min-height:28px;font-size:13px}.term pre{border:0;border-radius:0;background:none}
+/* cable */
+.run{display:grid;grid-template-columns:calc(260px*var(--s)) minmax(0,1fr);gap:0 20px;--s:.65;width:100%;max-width:560px;margin:auto}
+#cable{width:100%;display:block;overflow:visible}
+.run ol li{height:calc(196px*var(--s));padding-top:calc(20px*var(--s))}.run ol li:last-child{height:calc(106px*var(--s))}
+.run li b{display:block;font-size:14px;line-height:20px;margin-bottom:2px}.run li p{color:var(--mute);font:12px/16px var(--mono);overflow-wrap:anywhere}.run li.ok p{color:var(--two)}.run li.bad p{color:var(--bad)}
+@media(min-width:861px){.pit{container-type:inline-size}@container(max-width:340px){.run{--s:.54;gap:0 12px}.run li p{font-family:Inter,system-ui,sans-serif}}}.ask,.pit{overflow-y:auto;outline:0}
+.plug{transform-origin:90px 194px;transition:transform .5s var(--ease)}.seg path{transition:d .5s var(--ease)}
+.seg.out .plug{transform:translate(54px,-30px) rotate(26deg)}.seg.in .tip{opacity:0}.tip{transition:opacity .1s .3s}
+.led{fill:var(--m3)}.dev.ok .led{fill:var(--cable)}.dev.bad .led{fill:#e5484d}
+.knob{transition:transform .3s var(--ease)}.lv-read .knob{transform:translateX(-62px)}
+.fix{background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:12px 12px 12px 16px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;width:100%;max-width:560px;margin:auto}.fix p{flex:1 1 240px;color:var(--two)}.fix p b{display:block;color:var(--ink)}
+code{font-family:var(--mono);font-size:.93em}
+/* app */
+nav{padding:12px 8px;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
+nav .logo{padding:4px 8px 12px}
+nav h2{font-size:12px;line-height:16px;font-weight:500;color:var(--mute);padding:24px 8px 8px}
+nav button{border:0;background:none;text-align:left;justify-content:flex-start;gap:8px;padding:4px 8px;min-height:32px;border-radius:6px;font-size:13px;color:var(--two)}
+nav button svg{color:var(--mute)}
+nav button:hover{background:var(--up)}nav [aria-current]{background:var(--up);color:var(--ink)}
+nav button>span:first-of-type{flex:1}nav small{color:var(--mute);font:12px/16px var(--mono)}
+#find{border:1px solid var(--line);background:var(--bg);margin-bottom:12px}
+.n{color:var(--cable);font:500 12px/16px var(--mono)}.light .n{color:var(--ink);background:var(--cable);border-radius:4px;padding:0 5px}
+.foot{margin-top:auto;padding-top:24px;display:grid}.foot p{font-size:12px;line-height:16px;color:var(--mute);padding:0 8px 8px}
+main{overflow-y:auto;outline:0;background:var(--bg);margin:8px 8px 8px 0;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column}
+.setup main{display:block}
+.hd{position:sticky;top:0;z-index:3;background:var(--bg);display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 24px;border-bottom:1px solid var(--line);font-size:13px;flex:none}.hd span{color:var(--mute)}.hd button{margin-left:auto}.hd .x{min-height:28px;font-size:13px;font-weight:400}
+.tb h1,.tb>button{flex:none;white-space:nowrap}.tb h1{font-size:14px;line-height:20px;letter-spacing:0}.tb .where{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}.tb button{margin-left:0;min-height:28px;font-size:13px;padding:4px 10px}.tb .info{padding:0;margin:0 0 0 -8px}.tb [aria-pressed=true]{background:var(--up);color:var(--ink)}.tb .tbs{display:flex;gap:2px;margin-left:8px;min-width:0;overflow-x:auto;scrollbar-width:none}.tb input[type=text]{flex:0 1 260px;width:auto;min-width:120px;min-height:28px;margin-left:auto;padding:2px 10px;font-size:13px}
+/* On the table screen only the rows scroll */
+@media(min-width:861px){.sheet .body{min-height:0;padding:16px 24px 0}.sheet .note{flex:none}.sheet .body>.rows{flex:0 1 auto;min-height:0;margin:0}.sheet .stat,.sheet .act{flex:none}.sheet .act{margin-bottom:0}}
+.docs{display:grid;gap:8px;overflow:auto;align-content:start}
+.body{padding:28px 24px;flex:1;display:flex;flex-direction:column}
+.top{display:grid;gap:4px;margin-bottom:20px}.top p{max-width:72ch;color:var(--two)}
+.cols{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(220px,1fr);gap:32px;align-items:start}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.act{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 24px;margin:auto -24px -28px;z-index:1}.cols+.act,.scroll+.act{margin-top:auto}.cols,.body>.scroll{margin-bottom:24px}
+.keys{margin-left:auto;color:var(--mute);font-size:12px;display:flex;gap:6px;align-items:center}
+.scroll{overflow:auto;border:1px solid var(--line);border-radius:10px}.tall{max-height:min(60vh,560px)}
+.tabs{display:flex;gap:4px;margin-bottom:12px;align-items:center}.tabs button{min-height:28px;font-size:13px;padding:4px 10px}.tabs [aria-pressed=true]{background:var(--up);color:var(--ink)}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--hov);text-align:left;font-weight:500;color:var(--two);font-size:12px;line-height:16px;z-index:1;white-space:nowrap}th em{font:12px/16px var(--mono);color:var(--mute);margin-left:6px}
+th,td{padding:7px 12px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}tbody tr:hover,tbody tr:focus-within{background:var(--hov)}
+.grid th+th,.grid td+td{border-left:1px solid var(--line)}.grid td:first-child,.grid th:first-child{width:1%}
+td small{color:var(--mute);font:12px/16px var(--mono);margin-left:8px}td small.w{display:block;margin:0;font-family:inherit}
+td.id{font:12px/20px var(--mono);color:var(--mute)}
+.old{color:var(--mute);text-decoration:line-through}.new{background:var(--tint);color:var(--tinted);border-radius:4px;padding:0 6px;font-weight:500;display:inline-block}
+input[type=checkbox],input[type=radio]{width:15px;height:15px;accent-color:var(--ink);margin:0;flex:none}
+.tick{display:grid;place-items:center;min-height:20px;width:16px}
+td select{min-height:26px;padding:0 4px;border-color:transparent;background:transparent;margin-left:-5px;border-radius:6px}td select:hover{border-color:var(--edge)}td select.ch{background:var(--tint);color:var(--tinted);font-weight:500}option{background:var(--bg);color:var(--ink)}
+.big{font-size:32px;line-height:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}aside>p{color:var(--two)}
+.share{height:6px;border-radius:3px;background:var(--up);margin:12px 0 16px;overflow:hidden}.share i{display:block;height:100%;background:var(--cable);transform-origin:left;transition:transform .3s var(--ease)}
+.facts li{padding:10px 0;border-top:1px solid var(--line);color:var(--mute);font-size:13px;display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px}.facts svg{margin-top:2px}.facts b{display:block;color:var(--ink)}
+pre{margin:0;background:var(--hov);border:1px solid var(--line);padding:12px 14px;border-radius:10px;font:13px/20px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}pre i{font-style:normal;color:var(--tinted)}pre u{text-decoration:none;color:var(--two)}
+.diff{font:13px/20px var(--mono)}.diff div{padding:0 14px}.diff .k{color:var(--mute);background:var(--hov);padding-block:4px;border-block:1px solid var(--line)}.diff .k:first-child{border-top:0}.diff .m{color:var(--bad);background:var(--badt)}.diff .p{color:var(--ok);background:var(--okt)}
+.note{border:1px solid var(--line);background:var(--hov);border-radius:10px;padding:8px 8px 8px 16px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin-bottom:16px;color:var(--two)}.note p{flex:1 1 220px}.note b{color:var(--ink)}
+.grp{display:flex;gap:8px;background:var(--hov);margin:0 -24px;padding:8px 24px;border-block:1px solid var(--line);font-size:13px}.grp span{color:var(--mute)}
+.iss{margin:0 -24px}.iss li{display:grid;grid-template-columns:72px 16px minmax(0,1fr) auto auto 76px;gap:12px;align-items:center;padding:6px 24px;min-height:44px;border-bottom:1px solid var(--line)}.iss li:hover{background:var(--hov)}
+.iss code,.iss time{color:var(--mute);font:12px/16px var(--mono)}.iss time{font-family:inherit}.iss p{color:var(--mute);font-size:13px}.iss button{min-height:28px;font-size:13px}.iss li>:last-child{justify-self:end}.iss li>span:last-child{color:var(--mute);font-size:13px}
+.dot{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--mute)}.dot.pending{border-color:var(--cable);background:conic-gradient(var(--cable) 50%,transparent 0) content-box;padding:2px}.dot.applied{border:0;background:var(--ok)}.dot.blocked{border:0;background:var(--bad)}.light .dot.pending{border-color:var(--cabled)}
+.log{border:1px solid var(--line);border-radius:10px}.log li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:10px 12px 10px 16px}.log li+li{border-top:1px solid var(--line)}.log p{color:var(--mute);font-size:13px}
+.line{border:0;border-bottom:1px solid var(--line);margin:0;padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:8px 24px;align-items:center}
+.line>span b{display:block}.hide label{display:flex;gap:8px;align-items:center;min-height:32px;cursor:pointer}
+.sec{margin-top:36px;display:grid;gap:12px}.body>h2:not(.grp){margin-bottom:12px}.tk th:first-child,.tk td:first-child{width:40px}
+.stat{color:var(--mute);font:12px/16px var(--mono);padding:10px 2px;display:flex;gap:16px;align-items:center}.stat button{font:inherit;min-height:24px;padding:0 8px}
+dialog{border:1px solid var(--edge);border-radius:12px;background:light-dark(#fff,#161719);color:var(--ink);padding:0;width:min(560px,calc(100vw - 32px));margin:14vh auto auto;box-shadow:0 16px 48px #00000059}dialog::backdrop{background:#00000080}
+dialog input[type=text]{border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;min-height:48px;padding:4px 16px;outline:0;font-size:15px}
+#hits{padding:6px;max-height:348px;overflow:auto}#hits button{width:100%;border:0;background:none;justify-content:flex-start;gap:10px;min-height:36px;font-weight:400;padding:4px 10px}#hits [aria-selected=true]{background:var(--up)}#hits svg{color:var(--mute)}#hits p{padding:10px;color:var(--mute)}
+#toast{position:fixed;right:20px;bottom:20px;z-index:5;max-width:min(440px,calc(100vw - 32px));background:light-dark(#fff,#1b1c1e);border:1px solid var(--edge);border-radius:10px;padding:6px 6px 6px 16px;min-height:46px;display:flex;gap:16px;align-items:center;box-shadow:0 8px 24px #00000033}
+#toast:empty{display:none}#toast span{padding-right:10px}
+@media(max-width:860px){html,body{height:auto}body,body.setup{display:block}button,nav button,.iss button,.tabs button,.hide label,.ask .go,.ask .quiet,.term button{min-height:44px}.pick label{min-height:40px}input[type=text],input[type=password],select{min-height:44px;font-size:16px}.f input[type=text],.f input[type=password]{font-size:16px}.file button,.pair button,.ask .link,.info{min-height:44px}.info{width:32px;margin:-12px 0}.got button{min-height:42px}td select{min-height:36px}nav{flex-direction:row;overflow-x:auto;padding:8px;scrollbar-width:none}nav h2,nav small,nav .logo,.foot p,.keys,#find kbd,.go kbd{display:none}#find{margin:0}.foot{margin:0;padding:0;display:flex}nav button{flex:none}main,.setup main{overflow:visible}main{margin:0;border-width:1px 0 0;border-radius:0;min-height:80vh}.hd{position:static;padding:4px 16px}.body{padding:20px 16px 20px}.act{padding:12px 16px;margin:auto -16px -20px}.grp,.iss{margin-inline:-16px}.grp,.iss li{padding-inline:16px}.cols{grid-template-columns:minmax(0,1fr);gap:24px}#toast{right:16px;bottom:16px}
+.set{grid-template:none/minmax(0,1fr);height:auto}.ask,.pit{overflow:visible}.ask{padding:24px 20px}.pit{padding:32px 20px;border:0;border-top:1px solid var(--line)}.setup #bar{grid-template-columns:1fr auto;padding:4px 8px 4px 20px}#prog{grid-row:2;grid-column:1/-1;padding-bottom:8px}
+.iss li{grid-template-columns:16px minmax(0,1fr) auto;padding-block:10px}.iss code,.iss time{display:none}}
+@media(max-width:860px){.sheet .hd{position:sticky;flex-wrap:wrap;gap:0 8px;padding:4px 16px 8px}.tb .where{margin-right:auto}.tb .info{min-height:44px}.tb .tbs{order:1;margin:0}.tb button{min-height:44px}.tb input[type=text]{order:1;flex:1 1 120px;min-height:44px;font-size:16px;margin:0}.sheet .body{padding-top:12px}}
+@media(max-width:600px){.run{--s:.62;gap:0 16px}.run li p{font-size:12px;line-height:16px}th,td{padding:8px}th em{display:none}td small{display:block;margin:0}.line{grid-template-columns:minmax(0,1fr)}.act button{flex:1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body class="setup">
+<header id="bar"></header>
+<nav id="side" aria-label="Databases and settings"></nav>
+<main id="main" tabindex="-1"></main>
+<div id="toast" role="status"></div>
+<div id="tip" role="tooltip" hidden></div>
+<dialog id="cmd" aria-label="Command menu"><input type="text" id="cq" placeholder="Search or jump to" aria-label="Search or jump to" autocomplete="off"><div id="hits"></div></dialog>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const get=(o,p)=>p.split('.').reduce((x,k)=>x?.[k],o),put=(o,p,v)=>{const k=p.split('.'),l=k.pop();k.reduce((x,y)=>x[y],o)[l]=v};
+const F='Amara Ben Chloe Diego Elif Farah Gita Hugo Ines Jonas Kavya Leo'.split(' '),L='Okafor Lind Moreau Santos Kaya Rahman Iyer Berg Costa Weber'.split(' ');
+const G='Canvas tote|Desk lamp|Steel bottle|Wool throw|Oak tray|Linen apron'.split('|');
+const name=i=>F[i%12]+' '+L[(i*7+Math.floor(i/12))%10],mail=n=>n.toLowerCase().replace(' ','.')+'@mail.example';
+const people=(n,o)=>Array.from({length:n},(_,i)=>({id:o+i,name:name(i),email:mail(name(i)),plan:i%20<7?'Basic':i%3?'Starter':'Pro'}));
+// What each table looks like: key, label column, columns, and which one can be edited
+const T={
+ customers:{one:'customer',many:'customers',key:'id',cols:[['name','Name'],['email','Email'],['plan','Plan']],edit:'plan',vals:['Basic','Starter','Pro'],label:r=>r.name},
+ orders:{one:'order',many:'orders',key:'id',cols:[['id','Order'],['customer','Customer'],['total','Total'],['status','Status']],edit:'status',vals:['Paid','Shipped','Refunded'],label:r=>'Order '+r.id},
+ reviews:{one:'review',many:'reviews',key:'_id',cols:[['product','Product'],['rating','Rating'],['customer.name','Customer'],['moderation.status','Moderation status']],edit:'moderation.status',vals:['pending','approved','hidden'],label:r=>r.product+', '+r.rating+' stars'},
+ products:{one:'product',many:'products',key:'id',cols:[['name','Product'],['stock','In stock'],['status','Status']],edit:'status',vals:['Active','Paused'],label:r=>r.name}};
+const fresh=()=>{
+ const S={v:3,rv:'rows',light:false,view:'add',setup:true,fed:false,cur:'c1',db:'shop',tab:'customers',q:'',all:false,json:false,draft:{},hide:{email:true,name:false,plan:false},tools:{'Claude Code':false,Codex:false,Cursor:false},con:{type:'PostgreSQL',mode:'ssh',name:'shop',at:-1},link:{tool:'Claude Code',level:'ask',at:-1},seq:9,
+ dbs:{shop:{name:'Shop',kind:'PostgreSQL',env:'Production',ai:'ask'},reviews:{name:'Reviews',kind:'MongoDB',env:'Production',ai:'ask'},staging:{name:'Shop staging',kind:'PostgreSQL',env:'Test copy',ai:'ask'}},
+ data:{shop:{customers:people(120,2001),orders:Array.from({length:30},(_,i)=>({id:1042-i,customer:name(i+3),total:'$'+(18+i*7%90)+'.00',status:i==0?'Shipped':i%4?'Paid':'Shipped'}))},
+  staging:{customers:people(20,1)},
+  reviews:{reviews:Array.from({length:60},(_,i)=>({_id:'66f1'+(4096+i*37).toString(16),product:G[i%6],rating:i%10<3?4+i%2:1+i%5,customer:{name:name(i+5),email:mail(name(i+5))},moderation:{status:i%10<3?'pending':i%7?'approved':'hidden'}}))}},ch:[]};
+ const mk=(db,tab,f,test,to)=>S.data[db][tab].filter(test).map(r=>({k:r[T[tab].key],b:get(r,f),a:to,on:true}));
+ S.pool=[
+ {id:'c1',who:'Claude Code',db:'shop',tab:'customers',f:'plan',st:'pending',when:'2 minutes ago',why:'Basic was retired, so these customers should be on Starter.',cmd:"UPDATE customers\nSET plan = 'Starter'\nWHERE plan = 'Basic';",rows:mk('shop','customers','plan',r=>r.plan=='Basic','Starter')},
+ {id:'c2',who:'Codex',db:'reviews',tab:'reviews',f:'moderation.status',st:'pending',when:'6 minutes ago',why:'These reviews have 4 or 5 stars and are still waiting for approval.',cmd:'db.reviews.updateMany(\n  { "moderation.status": "pending", rating: { $gte: 4 } },\n  { $set: { "moderation.status": "approved" } }\n)',rows:mk('reviews','reviews','moderation.status',r=>r.moderation.status=='pending'&&r.rating>3,'approved')},
+ {id:'c3',who:'Codex',db:'shop',tab:'orders',st:'blocked',when:'Today, 10:20',note:'Blocked. Deleting a table can’t be undone here, so AI tools are never allowed to do it.',rows:[]}];
+ S.ch=[{id:'c4',who:'You',db:'shop',tab:'orders',f:'status',st:'applied',when:'Today, 9:12',rows:[{k:1042,b:'Paid',a:'Shipped',on:true}],cmd:"UPDATE orders SET status = 'Shipped' WHERE id = 1042;"}];
+ return S};
+let S=fresh(),timer=0;
+const num=(n,t)=>n+' '+(n==1?T[t].one:T[t].many),tbl=(d,t)=>S.data[d][t],rec=(c,k)=>tbl(c.db,c.tab).find(r=>r[T[c.tab].key]==k);
+const now=(c,r)=>get(rec(c,r.k),c.f),on=c=>c.rows.filter(r=>r.on&&now(c,r)===r.b),C=()=>S.ch.find(c=>c.id==S.cur),where=d=>S.dbs[d].name+', '+S.dbs[d].env.toLowerCase();
+const fieldName=c=>T[c.tab].cols.find(x=>x[0]==c.f)[1].toLowerCase();
+const want=c=>c.who+(c.who=='You'?' want':' wants');
+const I=Object.fromEntries(Object.entries({ssh:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',tick:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',find:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',changes:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',ai:'<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',plus:'<path d="M5 12h14M12 5v14"/>',back:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',eye:'<path d="m3 3 18 18M10.6 5.1A10 10 0 0 1 22 12a13 13 0 0 1-2 3M6.6 6.6A13 13 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/>',pen:'<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',again:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/>'}).map(([k,v])=>[k,`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${v}</svg>`]));
+const LOGO='<div class="logo"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4v6a5 5 0 0 0 5 5h3" fill="none" stroke="var(--cabled)" stroke-width="4"/><path d="M4 4v6a5 5 0 0 0 5 5h3" fill="none" stroke="var(--cable)" stroke-width="2.6"/><rect x="11" y="11" width="8" height="8" rx="2" fill="var(--ink)"/></svg>Pairbase</div>';
+const MOD=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl ',key=k=>`<kbd>${k}</kbd>`;
+const no=c=>'CHG-'+({c4:41,c3:42,c1:43,c2:44}[c.id]||35+ +c.id.slice(1));
+// Light colouring for commands and documents: text values stand out, keywords step back
+const hl=t=>esc(t).replace(/&#3[49];.*?&#3[49];/g,m=>`<i>${m}</i>`).replace(/\b(UPDATE|SET|WHERE)\b/g,'<u>$1</u>');
+const TYPE={id:'int',name:'text',email:'text',plan:'text',customer:'text',total:'numeric',status:'text',stock:'int',product:'string',rating:'int','customer.name':'string','moderation.status':'string'};
+const head=(h,p)=>`<div class="top"><h1>${h}</h1>${p?`<p>${p}</p>`:''}</div>`;
+// The drawing: devices stacked top to bottom, one cable between each pair
+const PATH={in:'M190 97C190 160 90 120 90 178',out:'M190 97C190 128 169 112 151 149'};
+const socket='<rect x="74" y="8" width="32" height="10" rx="3" fill="var(--m3)"/>';
+const box=`${socket}<rect x="20" y="14" width="220" height="84" rx="10" fill="var(--m3)"/><rect x="20" y="14" width="220" height="78" rx="10" fill="var(--m2)"/><rect x="21" y="15" width="218" height="70" rx="9" fill="var(--m1)"/>`;
+const ART={
+ laptop:()=>'<rect x="56" y="2" width="148" height="82" rx="9" fill="var(--m3)"/><rect x="62" y="8" width="136" height="70" rx="4" fill="var(--hole)"/><g fill="#ffffff2e"><rect x="72" y="18" width="30" height="50" rx="2"/><rect x="110" y="18" width="78" height="8" rx="2"/><rect x="110" y="32" width="78" height="8" rx="2"/><rect x="110" y="46" width="78" height="8" rx="2"/><rect x="110" y="60" width="50" height="8" rx="2"/></g><path d="M34 82h192l10 8a5 5 0 0 1-3 8H27a5 5 0 0 1-3-8z" fill="var(--m2)"/><path d="M34 82h192l5 5H29z" fill="var(--m1)"/>',
+ term:t=>`<rect x="24" y="2" width="212" height="96" rx="10" fill="var(--m3)"/><rect x="26" y="4" width="208" height="90" rx="8" fill="var(--hole)"/><g fill="#ffffff40"><circle cx="40" cy="17" r="3.5"/><circle cx="52" cy="17" r="3.5"/><circle cx="64" cy="17" r="3.5"/></g><g font-family="Geist Mono,monospace" font-size="14" fill="#ededec"><text x="38" y="48">$ ${t}</text><text x="38" y="72" fill="#a8a8ab">tidy up my data</text></g>`,
+ gate:()=>box+'<g fill="var(--m3)"><rect x="40" y="32" width="96" height="5" rx="2.5"/><rect x="40" y="44" width="96" height="5" rx="2.5"/><rect x="40" y="56" width="96" height="5" rx="2.5"/><rect x="40" y="68" width="96" height="5" rx="2.5"/></g><rect x="156" y="32" width="32" height="24" rx="4" fill="var(--hole)"/><circle class="led" cx="214" cy="44" r="6"/>',
+ guard:t=>box+`<rect x="40" y="36" width="92" height="30" rx="15" fill="var(--hole)"/><g class="knob"><circle cx="117" cy="52" r="13" fill="var(--m3)"/><circle cx="117" cy="50" r="12" fill="var(--m1)"/></g><text x="146" y="56" font-family="Inter,sans-serif" font-size="14" font-weight="500" fill="var(--ink)">${t}</text><circle class="led" cx="214" cy="51" r="6"/>`,
+ db:()=>[2,1,0].map(i=>{const y=26+i*23;return `<path d="M40 ${y}v21c0 9 40 15 90 15s90-6 90-15v-21z" fill="var(--m3)"/><path d="M40 ${y}v17c0 9 40 15 90 15s90-6 90-15v-17z" fill="var(--m2)"/><ellipse cx="130" cy="${y}" rx="90" ry="15" fill="var(--m1)"/>`}).join('')+'<ellipse cx="90" cy="17" rx="16" ry="4" fill="var(--hole)"/><circle class="led" cx="196" cy="49" r="5"/>'};
+const scene=(key,ns,cls='')=>{const H=(ns.length-1)*196+118;
+ return `<div class="run"><svg id="cable" class="${cls}" data-k="${key}" viewBox="0 0 260 ${H}" role="img" aria-label="${ns.map(n=>n.h).join(', then ')}">${ns.map((n,i)=>`<g class="dev ${n.st}" transform="translate(0 ${i*196})">${ART[n.art](n.t)}</g>`).join('')}${ns.slice(1).map((n,i)=>{const s=n.st=='ok'||n.st=='run'?'in':'out';return `<g transform="translate(0 ${i*196})"><g class="seg ${s}"><path d="${PATH[s]}" fill="none" stroke="var(--cabled)" stroke-width="12"/><path d="${PATH[s]}" fill="none" stroke="var(--cable)" stroke-width="8"/><g class="plug"><rect class="tip" x="84" y="208" width="12" height="15" rx="2" fill="var(--m3)"/><rect x="77" y="176" width="26" height="35" rx="6" fill="var(--plug)"/><rect x="81" y="180" width="5" height="26" rx="2.5" fill="#ffffff33"/></g></g></g>`}).join('')}</svg><ol>${ns.map(n=>`<li class="${n.st}"><b>${n.h}</b><p>${n.p}</p></li>`).join('')}</ol></div>`};
+const pick=(name,opts,val)=>`<div class="pick" role="radiogroup" aria-labelledby="${name}-l">${opts.map(([v,l])=>`<label><input type="radio" name="${name}" id="${name}-${v.replace(/ /g,'')}" data-c="${name}" value="${v}" ${v==val?'checked':''}>${l}</label>`).join('')}</div>`;
+// One line of a form: label, explanation behind an icon, then the control
+const info=(id,about,text)=>`<button type="button" class="info" id="${id}-i" data-tip="${esc(text)}" aria-label="About ${about}">${I.info}</button>`;
+const row=(id,label,body,o={})=>`<div class="f"><div class="lab">${label?o.text?`<span id="${id}-l">${label}</span>`:`<label for="${id}">${label}</label>`:''}${label&&o.tip?info(id,label,o.tip):''}</div><div class="ctl">${body}</div></div>`;
+const choice=(name,label,opts,val,tip,more='')=>row(name,label,pick(name,opts,val)+more,{text:1,tip});
+const LINK=c=>c.type=='SQLite'?`~/projects/${c.name}/${c.name}.db`:({PostgreSQL:'postgresql',MySQL:'mysql',MongoDB:'mongodb'})[c.type]+'://'+(c.mode=='local'?'localhost':`admin@db.${c.name}.example`)+'/'+(c.type=='MongoDB'&&c.name=='shop'?'reviews':c.name);
+// Connection fields: made-up starting values until the person types their own
+const PORT={PostgreSQL:'5432',MySQL:'3306',MongoDB:'27017'};
+const DEF=c=>({lnk:LINK(c),host:c.mode=='local'?'localhost':`db.${c.name}.example`,port:PORT[c.type],dbn:c.type=='MongoDB'&&c.name=='shop'?'reviews':c.name,user:c.mode=='local'?'':'admin',sshhost:`gate.${c.name}.example`,sshport:'22',sshuser:'deploy',key:'~/.ssh/id_rsa',ca:'',cert:'',ckey:'',jump:''});
+const val=k=>S.con[k]??DEF(S.con)[k],by=()=>S.con.by||'key',keyName=()=>val('key').split('/').pop();
+// Passwords stay out of S, because S is saved between reloads
+let SEC={};
+// A chosen file shows as a ticked file, not as text in a box, so it can't be mistaken for the starting value
+const picked=k=>S.con.got?.[k],unpick=k=>{const g={...S.con.got};delete g[k];S.con.got=g};
+const input=(k,o={})=>`<input type="${o.pw?'password':'text'}" id="${k}" ${o.pw?'data-s':'data-k'}="${k}" autocomplete="off" spellcheck="false" ${o.num?'inputmode="numeric" pattern="[0-9]+"':''} ${o.name?`aria-label="${o.name}"`:''} ${o.opt?'placeholder="Optional"':o.pw?'':'required'} value="${esc(o.pw?SEC[k]||'':val(k))}">`;
+const fld=(k,label,o={})=>!o.file?row(k,label,input(k,o),o):picked(k)?row(k,label,`<div class="file"><div class="got">${I.tick}<span title="${esc(val(k))}">${esc(val(k))}</span><small>Chosen</small><button type="button" class="quiet" id="${k}-x" data-a="unfile" data-v="${k}" aria-label="Remove ${esc(val(k))}">${I.x}</button></div><button type="button" id="${k}-b" data-a="file" data-v="${k}" aria-label="Change file: ${label}, now ${esc(val(k))}">Change</button></div>`,{...o,text:1}):row(k,label,`<div class="file">${input(k,o)}<button type="button" id="${k}-b" data-a="file" data-v="${k}" aria-label="Choose file: ${label}">Choose</button></div>`,o);
+// Switching between a link and separate fields carries over what was typed
+function split(){const c=S.con,m=/^([\w+]+):\/\/(?:([^:@\/]*)(?::([^@\/]*))?@)?([^:\/?]+)(?::(\d+))?(?:\/([^?]*))?(\?.*)?$/.exec((c.lnk||'').trim());if(!m)return;const d=x=>{try{return decodeURIComponent(x||'')}catch{return x}};
+ Object.assign(c,{sch:m[1],user:d(m[2]),host:m[4],port:m[5]||PORT[c.type],dbn:d(m[6]),qs:m[7]||''});if(m[3])SEC.pw=d(m[3])}
+function merge(){const c=S.con;if(!['host','port','dbn','user'].some(k=>c[k]!=null))return;const u=val('user'),srv=/\+srv$/.test(c.sch||'');
+ c.lnk=`${c.sch||LINK(c).split(':')[0]}://${u?encodeURIComponent(u)+'@':''}${val('host')}${srv||val('port')==PORT[c.type]?'':':'+val('port')}/${encodeURIComponent(val('dbn'))}${c.qs||''}`}
+// SSL is tested on its own, so a failure can't be mistaken for a wrong password
+const dbHost=()=>S.con.how=='parts'?val('host'):val('lnk').replace(/^.*?:\/\//,'').split(/[/?]/)[0].split('@').pop().split(':')[0];
+const sslMsg=()=>({run:'Testing',ok:S.con.ssl=='on'?'Encrypted. The certificate wasn’t checked.':`SSL works, and this is really ${esc(dbHost())}`,ssh:'<b class="err">Couldn’t get to SSL.</b> The SSH server didn’t accept your key.'})[S.con.sslt]||'';
+let sslTimer;const sslSet=v=>{clearTimeout(sslTimer);if(v)S.con.sslt=v;else delete S.con.sslt;if($('sslr'))$('sslr').innerHTML=sslMsg();if($('sslt'))$('sslt').disabled=v=='run'};
+// Hidden options that differ from the usual, so nothing important is out of sight
+const changed=()=>{const c=S.con,far=c.mode!='local',ssh=c.mode=='ssh',ssl=c.ssl||'check',has=k=>val(k).trim();return[far&&ssl=='on'&&'certificate not checked',ssh&&ssl=='off'&&'SSL off',far&&(ssl=='check'&&has('ca')||ssl!='off'&&(has('cert')||has('ckey')))&&'own certificates',c.keep===false&&'passwords not remembered'].filter(Boolean)};
+const target=()=>S.con.name!='shop'?S.con.name:S.con.type=='MongoDB'?'reviews':'shop';
+const TOOL=()=>S.link.tool=='Other'?'Your AI tool':S.link.tool;
+const nodes=()=>S.con.mode=='ssh'&&S.con.type!='SQLite'?3:2;
+
+const V={
+add(){const c=S.con,ssh=nodes()==3,tab=ssh&&c.tab=='ssh'?'ssh':'db',file=c.type=='SQLite',at=c.at,N=nodes(),all=at>=N,bad=ssh&&at==1&&c.stop,st=i=>i<at?'ok':i==at?(bad?'bad':'run'):'idle',dbn=S.dbs[target()]?.name||'Warehouse';
+ const ns=[{art:'laptop',h:'This computer',p:at>0?`${file?'File':'Link'} is valid`:'Ready',st:at<0?'idle':st(0)}];
+ if(ssh)ns.push({art:'gate',h:'SSH server',p:bad?'It didn’t accept your key':st(1)=='ok'?'Signed in with '+({key:esc(keyName()),pass:'a password',agent:'your SSH agent'})[by()]:st(1)=='run'?'Signing in':esc(val('sshhost')),st:st(1)});
+ ns.push({art:'db',h:`${c.type} database`,p:all?(file?'Opened':c.mode=='local'?'Signed in':ssh&&c.ssl=='off'?'Signed in through SSH':'Signed in, encrypted with SSL'):st(N-1)=='run'?'Signing in':'Not connected yet',st:st(N-1)});
+ return `<div class="set"><form class="ask" id="cf" tabindex="-1">${head(all?dbn+' is connected':S.setup?'Connect your database':'Connect another database',all?'Nothing changes until you say so':'')}
+ ${all?`<div class="row">${S.setup?'<button type="button" class="go" id="next" data-a="go" data-v="link">Next, connect your AI</button><button type="button" class="quiet" id="skip" data-a="skip">Skip, just look at the data</button>':`<button type="button" class="go" id="opn" data-a="db" data-v="${target()}">Open ${dbn}</button>`}</div>`:
+ `<div class="grpf">${choice('type','Type',['PostgreSQL','MySQL','MongoDB','SQLite'].map(x=>[x,x]),c.type,'')}
+ ${file?fld('lnk','File',{file:1}):choice('mode','Location',[['local','This computer'],['ssl','Online'],['ssh','Behind SSH']],c.mode)}</div>
+ ${ssh?`<div class="tabs2" role="tablist" aria-label="Connection details">${[['db','Database',I.db],['ssh','SSH',I.ssh]].map(([k,l,i])=>`<button type="button" role="tab" id="t-${k}" data-a="ctab" data-v="${k}" aria-controls="p-${k}" aria-selected="${tab==k}" ${tab==k?'':'tabindex="-1"'} ${k=='ssh'&&bad?'class="bad"':''}>${i}${l}</button>`).join('')}</div>`:''}
+ ${file?'':`<div class="grpf" id="p-db" ${ssh?'role="tabpanel" aria-labelledby="t-db"':''} ${tab=='db'?'':'hidden'}>${c.how=='parts'?row('host','Host',`<div class="pair">${input('host')}${input('port',{num:1,name:'Port'})}<button type="button" id="how" data-a="how" aria-label="Paste a link instead">Use link</button></div>`)+fld('dbn','Name')+fld('user','User',{opt:1}):row('lnk','Link',`<div class="file">${input('lnk')}<button type="button" id="how" data-a="how" aria-label="Fill in host, port and user instead">Details</button></div>`,{tip:'Paste the link you got from your provider, or press Details to fill in host, port and user.'})}${fld('pw','Password',{pw:1,opt:1})}
+ <div class="row" style="gap:4px 12px"><button type="button" class="link" id="more" data-a="opts" aria-expanded="${!!c.more}">${c.more?'Hide':'Show'} advanced options</button>${!c.more&&changed().length?`<span class="hint">Changed: ${changed().join(', ')}</span>`:''}</div>${c.more?`<div class="grpf" id="adv">${c.mode=='local'?'':`${choice('ssl','SSL',[['check','Check'],['on','Encrypt only'],...(ssh?[['off','Off']]:[])],c.ssl||'check','Check makes sure this is really your server. Encrypt only skips that.'+(ssh?' Off relies on SSH alone.':''),{on:'<span class="hint">Doesn’t check who is on the other end</span>',off:'<span class="hint">Not encrypted between the SSH server and the database</span>'}[c.ssl]||'')}${c.ssl=='off'?'':`${(c.ssl||'check')=='check'?fld('ca','CA certificate',{file:1,opt:1,tip:'Only if your provider gave you one.'}):''}${fld('cert','Client certificate',{file:1,opt:1})}${fld('ckey','Client key',{file:1,opt:1})}${row('sslt','',`<div class="row"><button type="button" id="sslt" data-a="ssltest">Test SSL</button>${info('sslt','Test SSL','Checks only the encryption and certificate. Your database password isn’t sent.')}<span class="hint" id="sslr" role="status">${sslMsg()}</span></div>`)}`}`}${row('keep','',`<div class="row" style="gap:2px"><label class="tickl"><input type="checkbox" id="keep" data-c="keep" ${c.keep===false?'':'checked'}>Remember passwords</label>${info('keep','Remember passwords',c.keep===false?'You’ll be asked each time you connect.':'Kept in this computer’s keychain, and never shown to AI tools.')}</div>`)}</div>`:''}</div>`}
+ ${ssh?`<div class="grpf" id="p-ssh" role="tabpanel" aria-labelledby="t-ssh" ${tab=='ssh'?'':'hidden'}>${row('sshhost','Host',`<div class="pair">${input('sshhost')}${input('sshport',{num:1,name:'SSH port'})}</div>`,{tip:'Filled in from the SSH settings on this computer.'})}${fld('sshuser','User')}${choice('by','Sign in with',[['pass','Password'],['key','Key file'],['agent','SSH agent']],by(),by()=='agent'?'Uses the keys already loaded on this computer.':'')}${by()=='key'?fld('key','Private key',{file:1})+fld('phrase','Passphrase',{pw:1,opt:1,tip:'Only if your key has one.'}):by()=='pass'?fld('sshpw','Password',{pw:1}):''}
+ <div class="row" style="gap:4px 12px"><button type="button" class="link" id="smore" data-a="sopts" aria-expanded="${!!c.smore}">${c.smore?'Hide':'Show'} advanced options</button>${!c.smore&&val('jump').trim()?'<span class="hint">Changed: jump server</span>':''}</div>${c.smore?fld('jump','Jump server',{opt:1,tip:'Another SSH server to pass through first, like you@jump.example.'}):''}</div>`:''}
+ <div class="row"><button class="go" id="test" ${at>=0&&!bad?'disabled':''}>${at<0?'Connect':bad?'Try again':'Connecting'}</button>${S.setup?'':'<button type="button" class="quiet" id="cancel" data-a="go" data-v="changes">Cancel</button>'}</div>`}
+ ${all?'':'<p class="hint">Mockup only. Don’t enter real passwords.</p>'}</form>
+ <section class="pit" aria-label="Connection progress">${scene(c.type+c.mode,ns)}${bad?`<div class="fix" role="alert"><p><b>Wrong key for this server</b>We tried <code>${esc(keyName())}</code>. Your SSH settings say to use <code>id_${c.name}</code>.</p><button class="go" id="fix" data-a="fix">Use id_${c.name}</button></div>`:''}</section></div>`},
+link(){const l=S.link,at=l.at,all=at>=3,t=TOOL(),d=S.dbs[target()],st=i=>i<at?'ok':i==at?'run':'idle',bin={'Claude Code':'claude',Codex:'codex',Cursor:'cursor',Other:'your-tool'}[l.tool],ask=l.level=='ask';
+ const cmd=/Claude|Codex/.test(l.tool)?`${bin} mcp add pairbase -- pairbase mcp`:'{ "mcpServers": { "pairbase": {\n  "command": "pairbase", "args": ["mcp"]\n} } }';
+ const ns=[{art:'term',t:bin,h:t,p:at>0?'Connected':l.tool=='Other'?'Any tool that supports MCP':'Found on this computer',st:at<0?'idle':st(0)},{art:'guard',t:ask?'Ask':'Look',h:'Pairbase',p:`${ask?'Stops every change until you approve it':'Lets it read, blocks every change'}${S.hide.email?'. Hides emails':''}${S.hide.name?' and names':''}`,st:st(1)},{art:'db',h:d.name,p:all?'Ready. The password stays on this computer':'The password stays on this computer',st:st(2)}];
+ return `<div class="set"><form class="ask" id="lf" tabindex="-1">${head(all?`${t} is connected`:'Connect your AI',all?`It can now work with ${d.name}`:'')}
+ ${all?`<div class="row"><button type="button" class="go" id="next" data-a="finish">${ask&&S.pool.length&&!S.fed?'See its first change':'Open '+d.name}</button></div>`:
+ `<div class="grpf">${choice('tool','AI tool',['Claude Code','Codex','Cursor','Other'].map(x=>[x,x]),l.tool,`It never touches ${d.name} directly. Everything passes through Pairbase first.`)}
+ ${choice('level','It may',[['ask','Suggest changes'],['read','Only look']],l.level,'Suggest changes: you approve each one before it happens. Only look: it can read, but never change anything.')}
+ ${row('hide','Hide from it',`<div class="row hide" role="group" aria-labelledby="hide-l" style="gap:0 24px">${[['email','Emails'],['name','Names']].map(([k,x])=>`<label><input type="checkbox" id="h${k}" data-c="hide" data-k="${k}" ${S.hide[k]?'checked':''}>${x}</label>`).join('')}</div>`,{text:1,tip:'The AI tool never sees these customer details.'})}</div>
+ <div class="row"><button class="go" id="join" ${at>=0?'disabled':''}>${at<0?`Connect ${l.tool=='Other'?'my tool':l.tool}`:'Connecting'}</button><button type="button" class="quiet" id="skip" data-a="${S.setup?'skip':'go'}" data-v="ai">${S.setup?'Skip for now':'Cancel'}</button></div>
+ <div class="term"><div>${/Claude|Codex/.test(l.tool)?'Or run this in your terminal':'Or add this to its MCP settings'}<button type="button" class="quiet" id="copy" data-a="copy" data-v="${esc(cmd)}">Copy</button></div><pre>${hl(cmd)}</pre></div>`}</form>
+ <section class="pit" aria-label="How the AI reaches your data">${scene('ai'+l.tool,ns,'lv-'+l.level)}</section></div>`},
+review(){const c=C(),n=on(c).length,t=T[c.tab],me=c.who=='You',ai=!me,tot=tbl(c.db,c.tab).length;
+ return head(me?`Save your changes to ${num(c.rows.length,c.tab)}?`:`${c.who} wants to change ${num(c.rows.length,c.tab)}`,`${ai?`“${c.why}” `:''}Nothing has changed yet in ${where(c.db)}.`)+
+ `<div class="cols"><div><div class="tabs">${[['rows','Rows'],['diff','Diff'],['cmd',S.dbs[c.db].kind=='MongoDB'?'Command':'SQL']].map(([k,l])=>`<button class="quiet" id="v${k}" data-a="rv" data-v="${k}" aria-pressed="${S.rv==k}">${l}</button>`).join('')}</div>${S.rv=='cmd'?`<pre>${hl(c.cmd)}</pre>${n<c.rows.length?'<p class="hint" style="margin-top:8px">Limited to the rows you ticked</p>':''}`:S.rv=='diff'?`<div class="scroll tall diff" tabindex="0" aria-label="Diff">${on(c).map(r=>`<div class="k">${c.tab}/${r.k}</div><div class="m">- ${c.f}: ${esc(r.b)}</div><div class="p">+ ${c.f}: ${esc(r.a)}</div>`).join('')||'<div class="k">Nothing is ticked</div>'}</div>`:`<div class="scroll tall" tabindex="0" aria-label="Before and after values"><table class="tk"><thead><tr><th><span class="tick"><input type="checkbox" id="all" data-c="all" aria-label="Include every ${t.one}" ${n==c.rows.length?'checked':''}></span></th><th>${t.one[0].toUpperCase()+t.one.slice(1)}</th><th>Now</th><th>After</th></tr></thead><tbody>${c.rows.map((r,i)=>{const x=rec(c,r.k),v=now(c,r),late=v!==r.b;return `<tr><td><label class="tick"><input type="checkbox" id="r${i}" data-c="row" data-i="${i}" ${r.on&&!late?'checked':''} ${late?'disabled':''} aria-label="Include ${esc(t.label(x))}"></label></td><td>${esc(t.label(x))}${late?'<small class="w">Changed since this was asked</small>':c.tab=='orders'?'':`<small>${r.k}</small>`}</td><td class="${r.on&&!late?'old':''}">${esc(v)}</td><td>${r.on&&!late?`<span class="new">${esc(r.a)}</span>`:'No change'}</td></tr>`}).join('')}</tbody></table></div>`}</div>
+ <aside><div class="big">${n}</div><p>of ${tot} ${t.many} will change</p><div class="share"><i style="transform:scaleX(${n/tot})"></i></div><ul class="facts"><li>${I.pen}<span><b>Only the ${fieldName(c)} changes</b>Nothing is added or deleted</span></li><li>${I.back}<span><b>Undo it any time for 30 days</b>The old values are saved here first</span></li>${ai?`<li>${I.eye}<span><b>${S.hide.email?'Customer emails stayed hidden':'Customer emails were visible'}</b>${S.hide.email?`${c.who} saw a placeholder`:'You can hide them in AI access'}</span></li>`:''}</ul></aside></div>
+ <div class="act row"><button class="go" id="ok" data-a="approve" ${n?'':'disabled'}>${me?'Save':'Approve'} ${n} ${n==1?'change':'changes'} ${key(MOD+'↵')}</button><button id="no" data-a="reject">${me?'Discard':'Reject'}</button>${S.rv=='rows'?`<span class="keys">${key('J')}${key('K')} move ${key('X')} tick</span>`:''}</div>`},
+undo(){const c=C(),rs=c.rows.filter(r=>r.on),t=T[c.tab],go=rs.filter(r=>now(c,r)===r.a||r.force),bad=rs.filter(r=>now(c,r)!==r.a);
+ return head(`Undo this change to ${num(rs.length,c.tab)}?`,`This puts the old ${fieldName(c)} back in ${where(c.db)}.`)+
+ (bad.length?`<div class="note"><p><b>${num(bad.length,c.tab)} changed again after this update.</b> We’ll leave ${bad.length==1?'it':'them'} alone unless you tick ${bad.length==1?'it':'them'}, so nobody’s newer work gets lost.</p></div>`:'')+
+ `<div class="scroll tall" tabindex="0" aria-label="Values that will be put back"><table><thead><tr><th>${t.one[0].toUpperCase()+t.one.slice(1)}</th><th>Now</th><th>After undo</th></tr></thead><tbody>${[...bad,...rs.filter(r=>!bad.includes(r))].map(r=>{const v=now(c,r),b=v!==r.a,i=c.rows.indexOf(r);return `<tr><td>${esc(t.label(rec(c,r.k)))}<small class="${b?'w':''}">${b?esc(r.by||'Changed later'):r.k}</small></td><td>${esc(v)}</td><td>${b?`<label class="row"><input type="checkbox" id="f${i}" data-c="force" data-i="${i}" ${r.force?'checked':''}>${r.force?`<span class="new">${esc(r.b)}</span>`:`Leave as ${esc(v)}`}</label>`:`<span class="new">${esc(r.b)}</span>`}</td></tr>`}).join('')}</tbody></table></div>
+ <div class="act row"><button class="go" id="ok" data-a="doundo" ${go.length?'':'disabled'}>Undo ${go.length} ${go.length==1?'change':'changes'} ${key(MOD+'↵')}</button><button id="no" data-a="go" data-v="changes">Keep everything</button></div>`},
+changes(){const p=S.ch.filter(c=>c.st=='pending'),d=S.ch.filter(c=>c.st!='pending');
+ const li=c=>{const n=c.rows.filter(r=>r.on).length,ti=c.st=='blocked'?c.who+' tried to delete the whole orders table':(c.st=='pending'?`${want(c)} to change ${num(c.rows.length,c.tab)}`:c.st=='rejected'?`${c.who=='You'?'You discarded a change':'Change from '+c.who+' rejected'}`:`${c.who} changed ${num(n,c.tab)}`);
+ return `<li><code>${no(c)}</code><span class="dot ${c.st}" aria-hidden="true"></span><div><b>${ti}</b>${c.note?`<p>${c.note}</p>`:''}</div><code>${S.dbs[c.db].name.toLowerCase()}.${c.tab}</code><time>${c.when}</time>${c.st=='pending'?`<button class="go" id="o${c.id}" data-a="open" data-id="${c.id}">Review</button>`:c.st=='applied'?`<button id="o${c.id}" data-a="undo" data-id="${c.id}">Undo</button>`:`<span>${{undone:'Undone',blocked:'Blocked',rejected:'Not applied'}[c.st]}</span>`}</li>`};
+ return head('Changes','Every change made through Pairbase, by you or an AI tool.')+(p.length?`<h2 class="grp">Waiting for you <span>${p.length}</span></h2><ul class="iss">${p.map(li).join('')}</ul>`:'<p class="hint" style="margin-bottom:20px">Nothing is waiting for you</p>')+`<h2 class="grp">Earlier <span>${d.length}</span></h2><ul class="iss">${d.map(li).join('')}</ul>`},
+data(){const d=S.dbs[S.db],t=T[S.tab],q=S.q.toLowerCase(),rows=tbl(S.db,S.tab).filter(r=>JSON.stringify(r).toLowerCase().includes(q)),show=S.all?rows:rows.slice(0,25),p=S.ch.find(c=>c.st=='pending'&&c.db==S.db),dn=Object.keys(S.draft).length;
+ return (p?`<div class="note"><p><b>${want(p)} to change ${num(p.rows.length,p.tab)}.</b> Nothing has changed yet.</p><button class="go" id="rev" data-a="open" data-id="${p.id}">Review</button></div>`:'')+
+ (S.json&&d.kind=='MongoDB'?`<div class="rows docs" role="region" tabindex="0" aria-label="${S.tab}">${show.map(r=>`<pre>${hl(JSON.stringify(r,null,2))}</pre>`).join('')}</div>`:`<div class="scroll rows" role="region" tabindex="0" aria-label="${S.tab}"><table class="grid"><thead><tr>${t.cols[0][0]==t.key?'':`<th>${t.key}</th>`}${t.cols.map(c=>`<th>${c[1]}<em>${TYPE[c[0]]}</em></th>`).join('')}</tr></thead><tbody>${show.map(r=>`<tr>${t.cols[0][0]==t.key?'':`<td class="id">${r[t.key]}</td>`}${t.cols.map(([f,l])=>{const k=r[t.key],v=S.draft[k]??get(r,f);return `<td class="${f=='id'||f=='total'?'id':''}">${f==t.edit?`<select id="e${k}" data-c="cell" data-k="${k}" class="${k in S.draft?'ch':''}" aria-label="${l} for ${esc(t.label(r))}">${t.vals.map(o=>`<option ${o==v?'selected':''}>${o}</option>`).join('')}</select>`:esc(get(r,f))}</td>`}).join('')}</tr>`).join('')||`<tr><td colspan="5">No ${t.many} match “${esc(S.q)}”.</td></tr>`}</tbody></table></div>`)+
+ `<div class="stat"><span>${show.length} of ${rows.length} rows</span><span>12 ms</span>${rows.length>show.length?'<button id="more" data-a="more">Show all</button>':''}</div>`+
+ (dn?`<div class="act row"><p style="margin-right:auto"><b>You edited ${num(dn,S.tab)}.</b> Nothing is saved yet.</p><button class="go" id="rd" data-a="draft">Review ${key(MOD+'↵')}</button><button id="dd" data-a="drop">Discard</button></div>`:'')},
+ai(){const r=S.data.shop.customers[0],M={name:'person_1',email:'hidden@email_1',plan:'hidden'};
+ return head('AI access','What each AI tool can reach, and what it never gets to see. New databases start with no access.')+
+ `<h2>AI tools</h2><ul class="log">${Object.entries(S.tools).map(([k,v],i)=>`<li><div><b>${k}</b><p>${v?'Connected, and never sees your database password':'Not connected'}</p></div><button id="tool${i}" data-a="tool" data-v="${k}">${v?'Disconnect':'Connect'}</button></li>`).join('')}</ul>
+ <div class="sec" style="gap:0"><h2>Databases</h2>${Object.entries(S.dbs).map(([k,d])=>`<fieldset class="line" aria-label="AI access to ${d.name}"><span><b>${d.name}</b><span class="hint">${d.kind}, ${d.env.toLowerCase()}</span></span><div class="pick">${[['none','No access'],['read','Only look'],['ask','Ask me first']].map(([v,l])=>`<label><input type="radio" name="a${k}" id="a${k}${v}" data-c="ai" data-k="${k}" value="${v}" ${d.ai==v?'checked':''}>${l}</label>`).join('')}</div></fieldset>`).join('')}</div>
+ <div class="sec"><h2>Hide from AI</h2><div class="row hide" style="gap:0 24px">${[['email','Emails'],['name','Names'],['plan','Plans']].map(([k,l])=>`<label><input type="checkbox" id="h${k}" data-c="hide" data-k="${k}" ${S.hide[k]?'checked':''}>${l}</label>`).join('')}</div><div class="scroll"><table><thead><tr><th>Customer ${r.id}</th><th>You see</th><th>AI sees</th></tr></thead><tbody>${['name','email','plan'].map(k=>`<tr><td>${k[0].toUpperCase()+k.slice(1)}</td><td style="overflow-wrap:anywhere">${r[k]}</td><td style="overflow-wrap:anywhere">${S.hide[k]?`<span class="new">${M[k]}</span>`:r[k]}</td></tr>`).join('')}</tbody></table></div></div>`}};
+
+// One tooltip for every info icon: shown on hover, keyboard focus or tap
+let tipFor;const tipOff=()=>{tipFor?.removeAttribute('aria-describedby');tipFor=null;$('tip').hidden=true};
+function tipOn(b){tipOff();tipFor=b;const t=$('tip');t.textContent=b.dataset.tip;t.hidden=false;b.setAttribute('aria-describedby','tip');
+ const a=b.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(12,Math.min(innerWidth-w-12,a.left+a.width/2-w/2))+'px';t.style.top=(a.top-h-6>=8?a.top-h-6:a.bottom+6)+'px'}
+// Arrow keys move between the tabs. A missing field in the other tab opens that tab
+document.addEventListener('keydown',e=>{if(e.target.getAttribute?.('role')!='tab')return;const to={ArrowLeft:'db',Home:'db',ArrowRight:'ssh',End:'ssh'}[e.key];if(to){e.preventDefault();S.con.tab=to;draw();$('t-'+to).focus()}});
+let leap;document.addEventListener('invalid',e=>{const p=e.target.closest('[role=tabpanel][hidden]');if(!p)return;e.preventDefault();
+ if(leap||document.querySelector('[role=tabpanel]:not([hidden]) :invalid'))return;leap=e.target.id;setTimeout(()=>{S.con.tab=p.id.slice(2);draw();$(leap)?.reportValidity();leap=null})},true);
+const tipAt=e=>e.target.closest?.('[data-tip]');
+document.addEventListener('mouseover',e=>{const b=tipAt(e);if(b){if(b!=tipFor)tipOn(b)}else if(tipFor&&tipFor!=document.activeElement)tipOff()});
+document.addEventListener('focusin',e=>{const b=tipAt(e);if(b&&b.matches(':focus-visible'))tipOn(b);else if(!b)tipOff()});
+document.addEventListener('focusout',e=>{if(tipAt(e))tipOff()});
+document.addEventListener('click',e=>{const b=tipAt(e);if(b)tipOn(b);else tipOff()});
+document.addEventListener('keydown',e=>{if(e.key=='Escape')tipOff()});
+document.addEventListener('scroll',tipOff,true);addEventListener('resize',tipOff);
+const rowsTop=()=>document.querySelector('.rows')?.scrollTo(0,0);
+// The one line that stays at the top of a table
+const tableBar=()=>{const d=S.dbs[S.db],t=T[S.tab];return `<div class="hd tb"><h1>${esc(d.name)}</h1><span class="where">${d.kind}, ${d.env.toLowerCase()}</span>${info('tb','this table',`Click a ${t.cols.find(c=>c[0]==t.edit)[1].toLowerCase()} to change it.`)}<div class="tbs">${Object.keys(S.data[S.db]).map(k=>`<button id="t${k}" data-a="tab" data-v="${k}" class="quiet" aria-pressed="${k==S.tab}">${k}</button>`).join('')}</div><input type="text" id="q" value="${esc(S.q)}" placeholder="Search ${t.many}" aria-label="Search ${t.many}">${d.kind=='MongoDB'?`<button id="js" data-a="json">${S.json?'Table':'Documents'}</button>`:''}</div>`};
+function draw(top){tipOff();
+ const f=document.activeElement?.id,sel=f=='q'?$('q').selectionStart:0,was=document.querySelector('.tall,.ask,.rows'),old=was?.scrollTop,side=was?.scrollLeft,n=S.ch.filter(c=>c.st=='pending').length,cab=$('cable');
+ const full=S.view=='add'||S.view=='link';document.body.className=full?'setup':S.view=='data'?'sheet':'';
+ const step=S.view=='add'?0:1,all=S.view=='add'?S.con.at>=nodes():S.link.at>=3;
+ $('bar').innerHTML=LOGO+(S.setup?`<ol id="prog" aria-label="Setup">${['Database','AI tool','First change'].map((l,i)=>`<li class="${i<step||i==step&&all?'done':''} ${i==step?'now':''} ${i&&(i<=step||i==step+1&&all)?'lit':''}" ${i==step?'aria-current="step"':''}>${l}</li>`).join('')}</ol>`:'<span></span>')+(S.setup?'<button class="quiet" id="reset0" data-a="reset">Start over</button>':'<button class="quiet" id="close" data-a="go" data-v="changes">Close</button>');
+ const cur=v=>(S.view==v||v=='changes'&&/review|undo/.test(S.view))?'aria-current="page"':'';
+ $('side').innerHTML=LOGO+`<button id="find" data-a="menu">${I.find}<span>Search</span>${key(MOD+'K')}</button><button id="nch" data-a="go" data-v="changes" ${cur('changes')}>${I.changes}<span>Changes</span>${n?`<span class="n" aria-label="${n} waiting">${n}</span>`:''}</button><button id="nai" data-a="go" data-v="ai" ${cur('ai')}>${I.ai}<span>AI access</span></button><h2>Databases</h2>${Object.entries(S.dbs).map(([k,d])=>`<button id="n${k}" data-a="db" data-v="${k}" ${S.view=='data'&&S.db==k?'aria-current="page"':''}>${I.db}<span>${d.name}</span><small>${d.kind}</small></button>`).join('')}<button id="nadd" data-a="another">${I.plus}<span>Connect a database</span></button><div class="foot"><p>Clickable mockup with made-up data</p><button id="reset" data-a="reset">${I.again}<span>Start over</span></button><button id="theme" data-a="theme">${I.sun}<span>${S.light?'Dark':'Light'} theme</span></button></div>`;
+ document.documentElement.classList.toggle('light',!!S.light);
+ const crumb={changes:'Changes',ai:'AI access'}[S.view]||'Changes';
+ $('main').innerHTML=full?V[S.view]():(S.view=='data'?tableBar():`<div class="hd">${/review|undo/.test(S.view)?`<button class="quiet x" style="margin:0 0 0 -12px" id="up" data-a="go" data-v="changes">Changes</button><span>/</span><code>${no(C())}</code>`:crumb}</div>`)+`<div class="body">${V[S.view]()}</div>`;
+ // Keep the same drawing between steps so the plug visibly moves
+ const neu=$('cable');
+ if(cab&&neu&&cab.dataset.k==neu.dataset.k){neu.replaceWith(cab);cab.getBoundingClientRect();cab.setAttribute('class',neu.getAttribute('class'));
+  for(const q of ['.dev','.seg']){const b=neu.querySelectorAll(q);cab.querySelectorAll(q).forEach((x,i)=>{x.setAttribute('class',b[i].getAttribute('class'));if(q=='.seg'){const s=b[i].classList.contains('in')?'in':'out';x.querySelectorAll('path').forEach(p=>p.setAttribute('d',PATH[s]))}})}
+  const a=cab.querySelector('.knob~text'),z=neu.querySelector('.knob~text');if(a)a.textContent=z.textContent}
+ if(top){$('main').scrollTop=0;if(innerWidth<=860)scrollTo(0,0);if(top!='boot')(document.querySelector('.ask')||$('main')).focus({preventScroll:true})}
+ else{const s=document.querySelector('.tall,.ask,.rows');if(s&&old)s.scrollTop=old;if(s&&side)s.scrollLeft=side;const e=f&&$(f);if(e){e.focus({preventScroll:true});if(f=='q')e.setSelectionRange(sel,sel)}}
+}
+let tt;function toast(m,id){clearTimeout(tt);$('toast').innerHTML=`<span>${m}</span>${id?`<button id="tu" data-a="undo" data-id="${id}">Undo</button>`:''}`;tt=setTimeout(()=>$('toast').innerHTML='',id?9000:5000)}
+const go=v=>{clearTimeout(timer);sslSet();S.view=v;clearTimeout(tt);$('toast').innerHTML='';if(v=='link')S.link.at=-1;draw(1)};
+const wait=f=>{clearTimeout(timer);timer=setTimeout(f,matchMedia('(prefers-reduced-motion:reduce)').matches?50:850)};
+function plug(){const c=S.con;draw();
+ if(c.at>=nodes()){const k=target();if(!S.dbs[k]){S.dbs[k]={name:'Warehouse',kind:c.type,env:'Production',ai:'none'};S.data[k]={products:G.map((n,i)=>({id:i+1,name:n,stock:40+i*13,status:i==4?'Paused':'Active'}))}}S.dbs[k].kind=c.type;draw();$('next')?.focus();$('opn')?.focus();if(innerWidth<=860)scrollTo(0,0);return}
+ wait(()=>{if(nodes()==3&&c.at==1&&by()=='key'&&keyName()=='id_rsa'){c.stop=true;c.tab='ssh';draw();const f=$('fix');f.focus({preventScroll:true});f.scrollIntoView({block:innerWidth<=860?'center':'nearest'});return}c.at++;plug()})}
+function join(){const l=S.link;draw();if(l.at>=3){if(l.tool!='Other')S.tools[l.tool]=true;draw();$('next').focus();if(innerWidth<=860)scrollTo(0,0);return}wait(()=>{l.at++;join()})}
+const see=()=>{if(innerWidth<=860)document.querySelector('.pit').scrollIntoView({block:'start'})};
+const enter=()=>{S.setup=false;SEC={};S.con={type:'PostgreSQL',mode:'ssh',name:'warehouse',at:-1}};
+const A={
+ go:b=>go(b.dataset.v),
+ another(){SEC={};S.con={type:'PostgreSQL',mode:'ssh',name:'warehouse',at:-1};go('add')},
+ skip(){const k=target();for(const d of Object.values(S.dbs))d.ai='none';enter();A.db({dataset:{v:k}})},
+ finish(){const k=target(),l=S.link,first=l.level=='ask'&&!S.fed;
+  if(S.setup)for(const d of Object.values(S.dbs))d.ai=l.level;else S.dbs[k].ai=l.level;
+  if(first){S.fed=true;for(const d of Object.values(S.dbs))if(d.ai=='none')d.ai='ask';S.pool.forEach(c=>c.who=TOOL());S.ch.unshift(...S.pool)}
+  if(S.setup)enter();if(first){S.cur=k=='reviews'?'c2':'c1';go('review')}else A.db({dataset:{v:k}})},
+ db(b){S.db=b.dataset.v;S.tab=Object.keys(S.data[S.db])[0];S.q='';S.all=false;S.draft={};go('data')},
+ tab(b){S.tab=b.dataset.v;S.q='';S.all=false;S.draft={};draw();rowsTop()},
+ json(){S.json=!S.json;draw();rowsTop()},more(){S.all=true;draw()},drop(){S.draft={};draw()},
+ open(b){S.cur=b.dataset.id;go('review')},
+ undo(b){S.cur=b.dataset.id;const c=C();$('toast').innerHTML='';
+  if(c.id=='c1'&&!c.sim){c.sim=1;const r=c.rows.filter(r=>r.on)[3];if(r&&now(c,r)===r.a){put(rec(c,r.k),c.f,'Pro');r.by='Changed to Pro by Priya, 1 minute ago'}}go('undo')},
+ approve(){const c=C(),ok=on(c);c.rows.forEach(r=>r.on=ok.includes(r));ok.forEach(r=>put(rec(c,r.k),c.f,r.a));c.st='applied';c.when='Just now';if(c.who=='You')S.draft={};go('changes');toast(`${num(ok.length,c.tab)} changed.`,c.id)},
+ reject(){const c=C();c.st='rejected';c.when='Just now';c.note='Nothing was changed.';if(c.who=='You')S.draft={};go('changes');toast('Nothing was changed.')},
+ doundo(){const c=C(),rs=c.rows.filter(r=>r.on),g=rs.filter(r=>now(c,r)===r.a||r.force);g.forEach(r=>put(rec(c,r.k),c.f,r.b));c.st='undone';c.note=`${g.length} put back${g.length<rs.length?`, ${rs.length-g.length} left alone`:''}.`;go('changes');toast(`${num(g.length,c.tab)} put back.`)},
+ draft(){const t=T[S.tab],id='c'+(++S.seq),rows=Object.entries(S.draft).map(([k,a])=>{const r=tbl(S.db,S.tab).find(r=>r[t.key]==k);return{k:r[t.key],b:get(r,t.edit),a,on:true}});
+  S.ch=S.ch.filter(c=>!(c.who=='You'&&c.st=='pending'));const mongo=S.dbs[S.db].kind=='MongoDB';
+  S.ch.unshift({id,who:'You',db:S.db,tab:S.tab,f:t.edit,st:'pending',when:'Just now',rows,cmd:rows.map(r=>mongo?`db.${S.tab}.updateOne({ _id: "${r.k}" }, { $set: { "${t.edit}": "${r.a}" } })`:`UPDATE ${S.tab} SET ${t.edit} = '${r.a}' WHERE id = ${r.k};`).join('\n')});S.cur=id;go('review')},
+ tool(b){const k=b.dataset.v;if(S.tools[k]){S.tools[k]=false;draw()}else{S.link={tool:k,level:'ask',at:-1};SEC={};S.con={type:S.dbs.shop.kind,mode:'ssh',name:'shop',at:-1};go('link')}},
+ how(){const c=S.con;sslSet();clearTimeout(timer);c.at=-1;c.stop=false;if(c.how=='parts'){merge();c.how='link'}else{split();c.how='parts'}draw();$(c.how=='parts'?'host':'lnk').focus()},
+ ctab(b){S.con.tab=b.dataset.v;draw()},sopts(){S.con.smore=!S.con.smore;draw()},
+ opts(){S.con.more=!S.con.more;if(S.con.sslt=='run')sslSet();draw()},
+ ssltest(){sslSet('run');sslTimer=setTimeout(()=>sslSet(nodes()==3&&by()=='key'&&keyName()=='id_rsa'?'ssh':'ok'),850)},
+ // Only the file's name is used; nothing is read
+ file(b){const i=document.createElement('input');i.type='file';i.onchange=()=>{const n=i.files[0]?.name;if(n){const k=b.dataset.v;S.con[k]=n;S.con.got={...S.con.got,[k]:true};sslSet();draw();$(k+'-b')?.focus()}};i.click()},
+ unfile(b){const k=b.dataset.v;delete S.con[k];unpick(k);sslSet();draw();$(k)?.focus()},
+ fix(){sslSet();unpick('key');S.con.key='~/.ssh/id_'+S.con.name;S.con.stop=false;S.con.at=1;plug()},
+ rv(b){S.rv=b.dataset.v;draw()},theme(){S.light=!S.light;draw()},
+ async copy(b){try{await navigator.clipboard.writeText(b.dataset.v);b.textContent='Copied'}catch{b.textContent='Select the text to copy it'}},
+ menu(){$('cq').value='';pos=0;hits();$('cmd').showModal();$('cq').focus()},
+ hit(b){$('cmd').close();ITEMS()[b.dataset.v][2]()},
+ reset(){clearTimeout(timer);clearTimeout(sslTimer);SEC={};const li=S.light;S=fresh();S.light=li;$('toast').innerHTML='';draw(1)}};
+// Command menu: every place and action, filtered as you type
+let pos=0;
+const ITEMS=()=>[...(S.setup?[]:[...S.ch.filter(c=>c.st=='pending').map(c=>[I.pen,`Review ${no(c)}: ${num(c.rows.length,c.tab)}`,()=>{S.cur=c.id;go('review')}]),[I.changes,'Go to Changes',()=>go('changes')],[I.ai,'Go to AI access',()=>go('ai')],...Object.entries(S.dbs).map(([k,d])=>[I.db,'Open '+d.name,()=>A.db({dataset:{v:k}})]),[I.plus,'Connect a database',()=>A.another()]]),[I.sun,`Switch to ${S.light?'dark':'light'} theme`,()=>A.theme()],[I.again,'Start the mockup over',()=>A.reset()]];
+function hits(){const q=$('cq').value.toLowerCase(),l=ITEMS().map((x,i)=>[...x,i]).filter(x=>x[1].toLowerCase().includes(q));pos=Math.max(0,Math.min(pos,l.length-1));
+ $('hits').innerHTML=l.map((x,i)=>`<button tabindex="-1" data-a="hit" data-v="${x[3]}" aria-selected="${i==pos}">${x[0]}${esc(x[1])}</button>`).join('')||'<p>Nothing matches</p>';$('hits').children[pos]?.scrollIntoView({block:'nearest'})}
+$('cq').addEventListener('input',()=>{pos=0;hits()});
+$('cq').addEventListener('keydown',e=>{const d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();pos+=d;hits()}else if(e.key=='Enter'){e.preventDefault();$('hits').querySelector('[aria-selected=true]')?.click()}});
+$('cmd').addEventListener('click',e=>{if(e.target==$('cmd'))$('cmd').close()});
+document.addEventListener('keydown',e=>{const m=e.metaKey||e.ctrlKey,k=e.key.toLowerCase();
+ if(m&&k=='k'){e.preventDefault();$('cmd').open?$('cmd').close():A.menu();return}
+ if($('cmd').open)return;
+ if(m&&k=='enter'){const b=['ok','rd','fix','next','opn','test','join'].map($).find(b=>b&&!b.disabled);if(b){e.preventDefault();b.click()}return}
+ if(m||e.altKey||e.target.matches('input[type=text],select')||S.view!='review'||S.rv!='rows')return;
+ const l=[...document.querySelectorAll('tbody input:not(:disabled)')],i=l.indexOf(document.activeElement);
+ if(k=='j'||k=='k'){e.preventDefault();const x=l[Math.max(0,Math.min(l.length-1,i<0?0:i+(k=='j'?1:-1)))];x?.focus({preventScroll:true});x?.closest('tr').scrollIntoView({block:'nearest'})}
+ else if(k=='x'&&i>=0){e.preventDefault();l[i].click()}});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b)});
+document.addEventListener('submit',e=>{e.preventDefault();if(e.target.id=='cf'){if(S.con.at>=0&&!S.con.stop)return;S.con.at=0;S.con.stop=false;plug()}else{S.link.at=0;join()}see()});
+document.addEventListener('input',e=>{const t=e.target;if(t.id=='q'){S.q=t.value;draw();rowsTop()}else if(t.dataset.s)SEC[t.dataset.s]=t.value;else if(t.closest('#cf')&&t.dataset.k)S.con[t.dataset.k]=t.value;if(t.closest('#cf')&&S.con.sslt)sslSet()});
+document.addEventListener('change',e=>{const t=e.target,k=t.dataset.k,c=C();switch(t.dataset.c){
+ case'type':for(const x of ['lnk','host','port','dbn','user','sch','qs'])delete S.con[x];unpick('lnk');
+ case'mode':case'by':case'ssl':clearTimeout(timer);sslSet();S.con={...S.con,[t.dataset.c]:t.value,at:-1,stop:false};if(t.dataset.c=='mode'&&t.value!='ssh'&&S.con.ssl=='off')delete S.con.ssl;break;
+ case'keep':S.con.keep=t.checked;break;
+ case'tool':case'level':clearTimeout(timer);S.link[t.dataset.c]=t.value;S.link.at=-1;break;
+ case'all':c.rows.forEach(r=>r.on=t.checked);break;case'row':c.rows[t.dataset.i].on=t.checked;break;case'force':c.rows[t.dataset.i].force=t.checked;break;
+ case'cell':{const d=T[S.tab],r=tbl(S.db,S.tab).find(r=>r[d.key]==k);if(get(r,d.edit)==t.value)delete S.draft[k];else S.draft[k]=t.value;break}
+ case'hide':S.hide[k]=t.checked;break;
+ case'ai':S.dbs[k].ai=t.value;if(t.value!='ask'){const p=S.ch.filter(c=>c.db==k&&c.st=='pending'&&c.who!='You');p.forEach(c=>{c.st='rejected';c.note='Cancelled because you turned off changes for this database.'});if(p.length)toast('The waiting change was cancelled.')}break;
+ default:return}draw()});
+const H=window.claude?.hot;H?.snapshot?.(()=>S);
+const boot=d=>{if(d?.v==3){S=d;if(S.view=='add'&&S.con.at<nodes())S.con.at=-1;delete S.con.sslt;if(S.view=='link'&&S.link.at<3)S.link.at=-1}draw('boot')};
+draw('boot');H?.ready?H.ready(boot):H?.data&&boot(H.data);
+}
+</script></body></html>

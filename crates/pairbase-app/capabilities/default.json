@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The page may hear when an AI tool asks for something",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

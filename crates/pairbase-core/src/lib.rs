@@ -1,0 +1,259 @@
+//! Pairbase's core: preview a change, apply exactly what was approved, undo it.
+//!
+//! The desktop app and the AI connection both go through this crate, so the
+//! same safety rules hold for people and for AI tools.
+
+mod browse;
+mod connection;
+mod error;
+mod journal;
+mod model;
+mod mongo;
+mod mysql;
+mod postgres;
+mod rows;
+mod sqlite;
+mod ssh;
+mod ssl;
+mod words;
+
+pub use browse::{Cell, Count, Field, Look, Page, PageRow, Sort, TableInfo, Target};
+pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl};
+pub use error::{Error, Result};
+pub use journal::{Entry, Journal, State, new_key};
+pub use model::*;
+
+use mongo::Mongo;
+use mysql::Mysql;
+use postgres::Postgres;
+use sqlite::Sqlite;
+use ssl::Greeting;
+
+/// An open database.
+pub struct Database(Kind);
+
+enum Kind {
+    Postgres(Box<Postgres>),
+    Mysql(Box<Mysql>),
+    Sqlite(Box<Sqlite>),
+    Mongo(Box<Mongo>),
+}
+
+/// Stops what a connection is doing, from outside. See [`Database::stopper`].
+pub struct Stopper(Stop);
+
+enum Stop {
+    Postgres(Box<postgres::Stopper>),
+    Mysql(Box<mysql::Stopper>),
+    Sqlite(sqlite::Stopper),
+}
+
+impl Stopper {
+    pub async fn stop(self) -> Result<()> {
+        match self.0 {
+            Stop::Postgres(s) => s.stop().await,
+            Stop::Mysql(s) => s.stop().await,
+            Stop::Sqlite(s) => {
+                s.stop();
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Database {
+    /// Connects to a database on this computer, using a link such as `postgres://…`.
+    pub async fn connect(url: &str) -> Result<Self> {
+        Self::open(&Connection { link: url.into(), password: None, place: Place::Local }).await
+    }
+
+    /// Connects to a database on this computer, online, or behind an SSH server.
+    ///
+    /// Fails with `Error::UnknownSshServer` the first time an SSH server is
+    /// seen. Show its fingerprint, and if the person approves, add it to
+    /// `Ssh::trust` and try again.
+    pub async fn open(to: &Connection) -> Result<Self> {
+        let scheme = to.link.text().split("://").next().unwrap_or_default();
+        Ok(Self(match scheme {
+            "postgres" | "postgresql" => Kind::Postgres(Box::new(Box::pin(Postgres::connect(to)).await?)),
+            "mysql" | "mariadb" => Kind::Mysql(Box::new(Box::pin(Mysql::connect(to)).await?)),
+            "sqlite" => Kind::Sqlite(Box::new(Sqlite::open(to).await?)),
+            "mongodb" | "mongodb+srv" => Kind::Mongo(Box::new(Box::pin(Mongo::connect(to)).await?)),
+            _ => return Err(Error::UnknownLink),
+        }))
+    }
+
+    /// Tests only SSL: that the server can be reached, encrypts, and has the
+    /// right certificate. Does not sign in and never sends the password, so a
+    /// failure here is never about the user name or password.
+    ///
+    /// Behind SSH, it has to sign in to the SSH server first.
+    pub async fn test_ssl(to: &Connection) -> Result<()> {
+        let scheme = to.link.text().split("://").next().unwrap_or_default();
+        let (servers, greeting) = match scheme {
+            "postgres" | "postgresql" => (vec![postgres::server(to)?], Greeting::Postgres),
+            "mysql" | "mariadb" => (vec![mysql::server(to)?], Greeting::Mysql),
+            "sqlite" => return Err(Error::SslOff),
+            "mongodb" | "mongodb+srv" => (mongo::servers(to).await?, Greeting::Straight),
+            _ => return Err(Error::UnknownLink),
+        };
+        ssl::test(&to.place, &servers, greeting).await
+    }
+
+    /// Tests only SSH: that the server is the right one and lets us in, passing
+    /// through the jump server if there is one. The database is not contacted.
+    pub async fn test_ssh(server: &Ssh) -> Result<()> {
+        ssh::Tunnel::open(server).await.map(drop)
+    }
+
+    /// Where this connection points, without the user name or password.
+    pub fn source(&self) -> &str {
+        match &self.0 {
+            Kind::Postgres(db) => &db.source,
+            Kind::Mysql(db) => &db.source,
+            Kind::Sqlite(db) => &db.source,
+            Kind::Mongo(db) => &db.source,
+        }
+    }
+
+    /// Whether the connection was lost and has to be opened again. MongoDB's
+    /// driver reconnects by itself.
+    pub fn is_closed(&self) -> bool {
+        match &self.0 {
+            Kind::Postgres(db) => db.is_closed(),
+            Kind::Mysql(db) => db.is_closed(),
+            Kind::Sqlite(db) => db.is_closed(),
+            Kind::Mongo(_) => false,
+        }
+    }
+
+    /// Asks the server for a sign of life. MongoDB's driver does that by itself.
+    pub async fn answers(&mut self) -> bool {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.answers().await,
+            Kind::Mysql(db) => db.answers().await,
+            Kind::Sqlite(db) => !db.is_closed(),
+            Kind::Mongo(_) => true,
+        }
+    }
+
+    /// A way to stop whatever this connection is doing, usable while it is
+    /// busy. `None` if it is enough to drop the call.
+    pub fn stopper(&self) -> Option<Stopper> {
+        match &self.0 {
+            Kind::Postgres(db) => Some(Stopper(Stop::Postgres(Box::new(db.stopper())))),
+            Kind::Mysql(db) => Some(Stopper(Stop::Mysql(Box::new(db.stopper())))),
+            Kind::Sqlite(db) => Some(Stopper(Stop::Sqlite(db.stopper()))),
+            Kind::Mongo(_) => None,
+        }
+    }
+
+    /// Every table, view or collection this user may read.
+    pub async fn tables(&mut self) -> Result<Vec<TableInfo>> {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.tables().await,
+            Kind::Mysql(db) => db.tables().await,
+            Kind::Sqlite(db) => db.tables().await,
+            Kind::Mongo(db) => db.tables().await,
+        }
+    }
+
+    /// Reads one page of a table.
+    pub async fn browse(&mut self, look: &Look) -> Result<Page> {
+        look.check()?;
+        match &mut self.0 {
+            Kind::Postgres(db) => db.browse(look).await,
+            Kind::Mysql(db) => db.browse(look).await,
+            Kind::Sqlite(db) => db.browse(look).await,
+            Kind::Mongo(db) => db.browse(look).await,
+        }
+    }
+
+    /// Counts what `browse` would find on all pages together.
+    pub async fn count(&mut self, look: &Look) -> Result<Count> {
+        look.check()?;
+        match &mut self.0 {
+            Kind::Postgres(db) => db.count(look).await,
+            Kind::Mysql(db) => db.count(look).await,
+            Kind::Sqlite(db) => db.count(look).await,
+            Kind::Mongo(db) => db.count(look).await,
+        }
+    }
+
+    /// Runs one SQL query that only reads. The database itself refuses writes.
+    ///
+    /// With `full`, whole values and up to `MAX_ROWS` rows.
+    pub async fn query(&mut self, sql: &str, full: bool) -> Result<Page> {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.query(sql, full).await,
+            Kind::Mysql(db) => db.query(sql, full).await,
+            Kind::Sqlite(db) => db.query(sql, full).await,
+            Kind::Mongo(_) => Err(Error::Unsupported("SQL".into(), "MongoDB doesn't use it".into())),
+        }
+    }
+
+    /// Runs a query again for one whole value of its result, by position.
+    pub async fn query_value(&mut self, sql: &str, row: usize, column: usize) -> Result<Option<String>> {
+        match &mut self.0 {
+            Kind::Postgres(db) => db.query_value(sql, row, column).await,
+            Kind::Mysql(db) => db.query_value(sql, row, column).await,
+            Kind::Sqlite(db) => db.query_value(sql, row, column).await,
+            Kind::Mongo(_) => Err(Error::Unsupported("SQL".into(), "MongoDB doesn't use it".into())),
+        }
+    }
+
+    /// Works out what a change would do. Never writes to the database.
+    pub async fn preview(&mut self, change: Change) -> Result<Preview> {
+        change.check()?;
+        let rows = match &mut self.0 {
+            Kind::Postgres(db) => db.preview(&change).await?,
+            Kind::Mysql(db) => db.preview(&change).await?,
+            Kind::Sqlite(db) => db.preview(&change).await?,
+            Kind::Mongo(db) => db.preview(&change).await?,
+        };
+        if rows.is_empty() {
+            return Err(Error::NothingToChange);
+        }
+        Ok(Preview { source: self.source().to_owned(), via: None, by: None, change, rows })
+    }
+
+    /// Applies the approved rows of a preview, all or nothing, and records how
+    /// to undo them. Fails if any of those rows changed since the preview.
+    pub async fn apply(
+        &mut self,
+        journal: &Journal,
+        preview: &Preview,
+        approved: &Approved,
+    ) -> Result<Entry> {
+        if preview.source != self.source() {
+            return Err(Error::WrongDatabase);
+        }
+        let rows = approved.pick(&preview.rows)?;
+        let mut entry = Entry::new(self.source(), preview.via.clone(), preview.change.clone(), rows);
+        entry.by = preview.by.clone();
+        match &mut self.0 {
+            Kind::Postgres(db) => db.apply(journal, entry).await,
+            Kind::Mysql(db) => db.apply(journal, entry).await,
+            Kind::Sqlite(db) => db.apply(journal, entry).await,
+            Kind::Mongo(db) => db.apply(journal, entry).await,
+        }
+    }
+
+    /// Puts back what a change replaced, all or nothing. Fails, and changes
+    /// nothing, if anyone edited those rows after the change.
+    pub async fn undo(&mut self, journal: &Journal, id: uuid::Uuid) -> Result<Entry> {
+        let entry = journal.get(id)?;
+        if entry.source != self.source() {
+            return Err(Error::WrongDatabase);
+        }
+        if entry.state == State::Undone {
+            return Err(Error::AlreadyUndone);
+        }
+        match &mut self.0 {
+            Kind::Postgres(db) => db.undo(journal, entry).await,
+            Kind::Mysql(db) => db.undo(journal, entry).await,
+            Kind::Sqlite(db) => db.undo(journal, entry).await,
+            Kind::Mongo(db) => db.undo(journal, entry).await,
+        }
+    }
+}

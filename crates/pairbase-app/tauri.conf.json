@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pairbase",
+  "mainBinaryName": "Pairbase",
+  "identifier": "app.pairbase.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Pairbase", "width": 1280, "height": 860, "minWidth": 400, "minHeight": 560 }],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/iamkazihasanali/pairbase/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGREIyQTNDNEYzOTI5NjEKUldSaEtUbFBQQ3JiWHpaNjhRU2pQSXRHWmtJWE92RFlaTDVKKzJMME0rUDRMN0RnUm1nNkFFTG8K",
+      "requireSignedVersion": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "nsis", "deb", "appimage"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico", "icons/icon.png"],
+    "publisher": "Pairbase",
+    "category": "DeveloperTool",
+    "shortDescription": "The database app for you and your AI",
+    "licenseFile": "../../LICENSE",
+    "macOS": { "minimumSystemVersion": "14.5" }
+  }
+}
