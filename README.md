@@ -10,6 +10,8 @@ The database app for you and your AI. Open source, and in early development: the
 
 `scripts/app.sh` builds `target/Pairbase.app` with Tauri 2 and opens it (macOS only; see [Releases](#releases) for the installers). It works with PostgreSQL, MySQL, MariaDB, SQLite and MongoDB.
 
+`scripts/dev.sh` runs it for working on it: saving a file in `crates/pairbase-app/ui` shows up in the open window. Styles change in place; anything else loads the page again, which drops edits you haven't saved. Changes to the Rust code need a restart. It needs Python 3 and opens your real connections, unless you set `PAIRBASE_DIR` to another folder.
+
 - **Dashboard.** Opens first. It shows your databases, changes from AI tools that wait for your approval, and recent changes you can undo.
 
 - **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter the details one by one" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. AI tools still only reach the database the connection starts with. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
