@@ -160,6 +160,10 @@ if [ "$what" = all ] || [ "$what" = mongo ]; then
   export PAIRBASE_TEST_MONGO="mongodb://127.0.0.1:$port"
   tests+=(--test mongo)
 fi
+if [ "$what" = all ]; then
+  if command -v node >/dev/null; then node --test crates/pairbase-app/tests/complete.test.mjs
+  else echo "Node.js is not installed, so the SQL suggestions are not tested" >&2; fi
+fi
 cargo test -p pairbase-core "${tests[@]}"
 if [ "$what" = all ] || [ "$what" = postgres ]; then
   psql -X -q -v ON_ERROR_STOP=1 "$PAIRBASE_TEST_POSTGRES/postgres" \

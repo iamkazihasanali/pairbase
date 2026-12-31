@@ -818,3 +818,92 @@ async fn a_dump_says_what_it_leaves_out() {
     let done = dumped(&mut Database::connect(&url).await.unwrap(), None).await.0;
     assert_eq!((done.tables, done.left), (1, vec!["public.secret (no permission to read it)".to_owned()]));
 }
+
+fn alter(v: Value) -> Alter {
+    serde_json::from_value(v).unwrap()
+}
+
+impl Setup {
+    /// Works out the SQL, checks that this alone did nothing, and then runs it.
+    async fn build(&mut self, table: &str, change: Value) -> Result<String> {
+        let (at, change) = ((None, table), alter(change));
+        let before = self.db.about(Some(at)).await?;
+        let sql = self.db.alter(at, &change, None).await?;
+        assert_eq!(self.db.about(Some(at)).await?, before);
+        self.db.alter(at, &change, Some(&sql)).await?;
+        Ok(sql.join("; "))
+    }
+}
+
+#[tokio::test]
+async fn changes_how_a_table_is_built() {
+    let mut s = setup(
+        "CREATE TABLE people (id int PRIMARY KEY, name text DEFAULT 'x', age text, code text UNIQUE);
+         INSERT INTO people VALUES (1, 'Ann', 'old', 'a'), (2, NULL, '7', 'b');
+         CREATE VIEW seen AS SELECT id FROM people",
+    )
+    .await;
+    let start = "ALTER TABLE \"public\".\"people\"";
+    let sql = s.build("people", json!({"do": "add_column", "name": "we\"ird", "kind": "numeric(10, 2)", "required": true, "default": "0"}));
+    assert_eq!(
+        sql.await.unwrap(),
+        format!("{start} ADD COLUMN \"we\"\"ird\" numeric(10, 2) DEFAULT 0 NOT NULL")
+    );
+    s.build("people", json!({"do": "drop_column", "column": "we\"ird"})).await.unwrap();
+
+    // All or nothing: the type would fit, but one name is empty.
+    let before = s.db.about(Some((None, "people"))).await.unwrap();
+    let both = json!({"do": "change_column", "column": "name", "name": "title", "kind": "varchar(9)", "required": true});
+    assert!(s.build("people", both.clone()).await.is_err());
+    assert_eq!(s.db.about(Some((None, "people"))).await.unwrap(), before);
+    s.sql.batch_execute("UPDATE people SET name = 'Bo' WHERE id = 2").await.unwrap();
+    s.build("people", both).await.unwrap();
+    s.build("people", json!({"do": "change_column", "column": "title", "default": "", "required": false}))
+        .await
+        .unwrap();
+    let now = s.db.about(Some((None, "people"))).await.unwrap();
+    let title = &now.columns[1];
+    assert_eq!((&*title.name, &*title.kind, &title.default), ("title", "character varying(9)", &None));
+    assert!(title.can_be_empty);
+    // Values that don't fit are never cut short.
+    assert!(
+        s.build("people", json!({"do": "change_column", "column": "title", "kind": "varchar(1)"}))
+            .await
+            .is_err()
+    );
+
+    s.build("people", json!({"do": "add_index", "name": "by_age", "columns": ["age", "id"], "unique": true}))
+        .await
+        .unwrap();
+    let sql = s.build("people", json!({"do": "drop_index", "name": "by_age"})).await.unwrap();
+    assert_eq!(sql, "DROP INDEX \"public\".\"by_age\"");
+    let sql = s.build("people", json!({"do": "drop_index", "name": "people_code_key"})).await.unwrap();
+    assert_eq!(sql, format!("{start} DROP CONSTRAINT \"people_code_key\""));
+
+    // Only what was approved runs, and only on a table.
+    let drop = alter(json!({"do": "drop_column", "column": "age"}));
+    let other = vec!["DROP TABLE people".to_owned()];
+    assert!(s.db.alter((None, "people"), &drop, Some(&other)).await.is_err());
+    assert!(s.db.alter((None, "seen"), &drop, None).await.is_err());
+    assert_eq!(s.db.about(Some((None, "people"))).await.unwrap().columns.len(), 4);
+
+    s.build("people", json!({"do": "rename_table", "to": "persons"})).await.unwrap();
+    assert_eq!(s.dump("persons").await, "(1,Ann,old,a)\n(2,Bo,7,b)");
+}
+
+#[tokio::test]
+async fn desktop_changes_execute_once() {
+    let mut s = setup("CREATE TABLE seed (id INTEGER)").await;
+    let db = &mut s.db;
+    assert_eq!(db.editor_change("-- note\nUPDATE t SET n = 2;").unwrap().as_deref(), Some("UPDATE"));
+    assert!(db.editor_change("SELECT 1").unwrap().is_none());
+    db.execute_change("CREATE TABLE manual_sql (n INTEGER)").await.unwrap();
+    assert_eq!(db.execute_change("INSERT INTO manual_sql VALUES (1)").await.unwrap(), 1);
+    assert!(db.execute_change("DELETE FROM manual_sql; DROP TABLE manual_sql").await.is_err());
+    assert_eq!(db.execute_change("UPDATE manual_sql SET n = 2").await.unwrap(), 1);
+    db.execute_change("ALTER TABLE manual_sql ADD COLUMN label TEXT").await.unwrap();
+    let page = db.query("SELECT n, label FROM manual_sql", false).await.unwrap();
+    assert_eq!(page.rows[0].cells[0].text.as_deref(), Some("2"));
+    assert_eq!(db.execute_change("DELETE FROM manual_sql").await.unwrap(), 1);
+    db.execute_change("DROP TABLE manual_sql").await.unwrap();
+}

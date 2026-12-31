@@ -1,3 +1,4 @@
+mod alter;
 mod details;
 mod dump;
 mod map;
@@ -268,6 +269,20 @@ impl Postgres {
         let sql = format!("SELECT count(*) FROM (SELECT FROM {from} LIMIT {}) c", MAX_COUNT + 1);
         let row = tx.query_one(&sql, &values.iter().map(|v| v as _).collect::<Params>()).await?;
         Ok(Count::new(row.get(0)))
+    }
+
+    pub async fn execute_change(&mut self, sql: &str) -> Result<u64> {
+        let tx = self.client.transaction().await?;
+        tx.batch_execute("SET LOCAL statement_timeout = '290s'").await?;
+        let statement = tx.prepare(sql).await?;
+        if !statement.columns().is_empty() {
+            return Err(Error::BadChange("remove RETURNING and run a separate SELECT".into()));
+        }
+        let count = tx.execute(&statement, &[]).await?;
+        tx.commit()
+            .await
+            .map_err(|e| if e.is_closed() { Error::Unclear(e.to_string()) } else { Error::from(e) })?;
+        Ok(count)
     }
 
     pub async fn query(&mut self, sql: &str, full: bool) -> Result<Page> {

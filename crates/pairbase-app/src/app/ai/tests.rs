@@ -175,6 +175,107 @@ async fn access_ends_when_the_connection_leads_elsewhere() {
     assert_eq!(access().await, json!({}));
 }
 
+#[tokio::test]
+async fn each_database_can_have_its_own_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Memory::default();
+    let to = |link: &str| json!({"link": link, "password": null, "place": "local"});
+    let list = json!([
+        {"id": "one", "name": "Shop", "to": to("postgres://db/my%20shop"), "keep": true, "all": true, "source": "here"},
+        {"id": "two", "name": "Single", "to": to("postgres://db/x"), "keep": true, "source": "there"},
+        {"id": "new", "name": "New", "to": to("postgres://db"), "keep": true, "all": true, "source": ""},
+    ]);
+    fs::write(dir.path().join("connections.json"), list.to_string()).unwrap();
+    // As an older version kept it: only for the database it starts with.
+    vault.set(RULES, r#"{"access":{"one":"look"},"allow":[]}"#).unwrap();
+    let app = App::new(dir.path().into(), vault).unwrap();
+    let level = async |id: &str, level: Value, every: bool| {
+        ask(&app, json!({"do": "ai_level", "id": id, "level": level, "every": every})).await
+    };
+    let look = async |name: &str| app.shared(name, Level::Look).await.ok();
+    let change = async |name: &str| app.shared(name, Level::Suggest).await.is_ok();
+    assert_eq!(look("Shop").await.unwrap(), "one");
+    assert_eq!(look("Shop / my shop").await.unwrap(), "one");
+    assert_eq!(look("Shop / other").await, None);
+    let shared = ai(&app, json!({"do": "list_connections"})).await.unwrap();
+    assert_eq!(
+        shared["connections"],
+        json!([{"connection": "Shop / my shop", "type": "PostgreSQL", "may_suggest_changes": false}])
+    );
+
+    // All of them, then some differently.
+    level("one", json!("look"), true).await.unwrap();
+    assert_eq!(look("Shop / a/b").await.unwrap(), "one/a/b");
+    level("one/other", json!("suggest"), false).await.unwrap();
+    level("one/my shop", Value::Null, false).await.unwrap();
+    assert!(change("Shop / other").await && !change("Shop / third").await);
+    assert_eq!((look("Shop").await, look("Shop / my shop").await), (None, None));
+    let rules = ask(&app, json!({"do": "ai_rules"})).await.unwrap();
+    assert_eq!(rules["starts"], json!({"one": "my shop", "two": "x", "new": null}));
+    assert_eq!((&rules["every"], &rules["access"]["one"]), (&json!({"one": "look"}), &Value::Null));
+    // The same as the others is no exception any more.
+    level("one/other", json!("look"), false).await.unwrap();
+    level("one", json!("look"), false).await.unwrap();
+    assert_eq!(ask(&app, json!({"do": "ai_rules"})).await.unwrap()["access"], json!({}));
+
+    // Permissions go with the access they need.
+    level("one/other", json!("suggest"), false).await.unwrap();
+    level("one/third", json!("suggest"), false).await.unwrap();
+    app.change_rules(|rules| {
+        for id in ["one/other", "one/third"] {
+            rules.allow.push(Grant { connection: id.into(), ..facts().grant(None).unwrap() });
+        }
+    })
+    .await
+    .unwrap();
+    let rules = level("one/other", json!("look"), false).await.unwrap();
+    assert_eq!(rules["allow"].as_array().unwrap().len(), 1);
+    assert_eq!(rules["allow"][0]["connection"], "one/third");
+    // Setting all of them replaces the exceptions.
+    let rules = level("one", Value::Null, true).await.unwrap();
+    assert_eq!((&rules["every"], &rules["access"], &rules["allow"]), (&json!({}), &json!({}), &json!([])));
+
+    // One that shows a single database never leads to another.
+    level("two", json!("suggest"), true).await.unwrap();
+    assert!(change("Single").await && look("Single / other").await.is_none());
+    assert!(level("two/other", json!("look"), false).await.is_err());
+    // Until it is known where one starts, that could be a database that is off.
+    level("new", json!("look"), true).await.unwrap();
+    assert_eq!(look("New").await, None);
+}
+
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn reaches_only_the_shared_databases_of_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path().into(), Memory::default()).unwrap();
+    let new = json!({"do": "connect", "name": "All", "to": test_db("pairbase"), "keep": true, "all": true});
+    let id = ask(&app, new).await.unwrap()["id"].as_str().unwrap().to_owned();
+    let level = async |id: &str, level: Value, every: bool| {
+        ask(&app, json!({"do": "ai_level", "id": id, "level": level, "every": every})).await.unwrap()
+    };
+    let names = async || {
+        let list = ai(&app, json!({"do": "list_connections"})).await.unwrap();
+        let list = list["connections"].as_array().unwrap().clone();
+        list.iter().map(|c| c["connection"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let tables = async |name: &str| ai(&app, json!({"do": "list_tables", "connection": name})).await;
+    let other = format!("{id}/other/one");
+    level(&other, json!("look"), false).await;
+    assert_eq!(names().await, ["All / other/one"]);
+    assert_eq!(tables("All / other/one").await.unwrap()["tables"][0]["name"], "only_here");
+    assert!(tables("All").await.is_err());
+    level(&id, json!("look"), true).await;
+    let all = names().await;
+    assert!(all.contains(&"All / other/one".into()) && all.contains(&"All / postgres".into()), "{all:?}");
+    // The server's own are never listed, so they can't be reached either.
+    assert!(!all.contains(&"All / template1".into()));
+    assert!(tables("All / template1").await.unwrap_err().message.contains("is shared"));
+    level(&other, Value::Null, false).await;
+    assert!(tables("All / other/one").await.is_err());
+    assert!(tables("All").await.is_ok() && !names().await.contains(&"All / other/one".into()));
+}
+
 /// An app with the test database, shared under the name "Shop".
 async fn shop(level: &str) -> (tempfile::TempDir, Arc<App>, Value) {
     let dir = tempfile::tempdir().unwrap();

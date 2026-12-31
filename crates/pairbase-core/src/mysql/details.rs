@@ -9,6 +9,21 @@ fn some(value: &Raw) -> Option<String> {
     Some(word(value)).filter(|t| *value != Raw::NULL && !t.is_empty())
 }
 
+/// MySQL tells a default without its quotes, so `new` can be a word or a call.
+fn as_sql(value: String, kind: &str, extra: &str) -> String {
+    let moment = value.to_uppercase().starts_with("CURRENT_TIMESTAMP");
+    if extra.to_uppercase().contains("DEFAULT_GENERATED") {
+        return if moment { value } else { format!("({value})") };
+    }
+    let kind = kind.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default().to_lowercase();
+    let bare =
+        ["tinyint", "smallint", "mediumint", "int", "bigint", "decimal", "float", "double", "bit", "year"];
+    if bare.contains(&&*kind) || moment && ["timestamp", "datetime"].contains(&&*kind) {
+        return value;
+    }
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+}
+
 impl Session {
     pub(super) async fn details(&mut self, table: &str, maria: bool, about: &mut About) -> Result<()> {
         about.columns = self
@@ -30,8 +45,8 @@ impl Session {
                 default: match (&r[4], word(&r[4])) {
                     (Raw::NULL, _) => None,
                     (_, t) if maria && t == "NULL" => None,
-                    (_, t) if t.is_empty() => Some("''".into()),
-                    (_, t) => Some(t),
+                    (_, t) if maria && !t.is_empty() => Some(t),
+                    (_, t) => Some(as_sql(t, &word(&r[1]), &word(&r[6]))),
                 },
                 computed: some(&r[5]),
                 counts: word(&r[6]).to_lowercase().contains("auto_increment"),

@@ -102,4 +102,16 @@ sleep 0.5
 kill -0 "$server" 2>/dev/null || exit 1
 
 # Only this run looks for the server. Every other build keeps the UI inside the app.
-TAURI_CONFIG="{\"build\":{\"devUrl\":\"http://127.0.0.1:$port\"}}" cargo run -p pairbase-app
+TAURI_CONFIG="{\"build\":{\"devUrl\":\"http://127.0.0.1:$port\"}}" cargo build -p pairbase-app
+# The Dock names a program that isn't in an .app after its file, so it runs as Pairbase.
+# macOS stops a program whose file was overwritten in place, so it is a new file.
+rm -f target/debug/Pairbase
+cp target/debug/pairbase-app target/debug/Pairbase
+# Signed as you, if .env names your certificate (see release.sh). Without that, macOS
+# takes every build for a new app, and "Always Allow" for the keychain is forgotten.
+# shellcheck disable=SC1091
+identity="$(if [ -f .env ]; then . ./.env; fi; echo "${APPLE_SIGNING_IDENTITY:--}")"
+if command -v codesign >/dev/null; then
+  codesign --force --timestamp=none --identifier app.pairbase.desktop --sign "$identity" target/debug/Pairbase
+fi
+target/debug/Pairbase

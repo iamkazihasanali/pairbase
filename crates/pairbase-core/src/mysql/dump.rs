@@ -91,7 +91,7 @@ impl Session {
     }
 
     /// The statement that makes a table or view, in the server's words.
-    async fn made_by(&mut self, name: &str, view: bool) -> Result<String> {
+    pub(super) async fn made_by(&mut self, name: &str, view: bool) -> Result<String> {
         let kind = if view { "VIEW" } else { "TABLE" };
         let found: Option<mysql_async::Row> =
             self.conn.query_first(format!("SHOW CREATE {kind} {}", quote(name))).await?;

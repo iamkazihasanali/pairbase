@@ -504,3 +504,71 @@ fn drawn(map: &pairbase_core::Map) -> (Vec<String>, Vec<String>) {
             .collect(),
     )
 }
+
+fn alter(v: Value) -> Alter {
+    serde_json::from_value(v).unwrap()
+}
+
+impl Setup {
+    /// Works out the SQL, checks that this alone did nothing, and then runs it.
+    async fn build(&mut self, table: &str, change: Value) -> Result<String> {
+        let (at, change) = ((None, table), alter(change));
+        let before = self.db.about(Some(at)).await?;
+        let sql = self.db.alter(at, &change, None).await?;
+        assert_eq!(self.db.about(Some(at)).await?, before);
+        self.db.alter(at, &change, Some(&sql)).await?;
+        Ok(sql.join("; "))
+    }
+}
+
+#[tokio::test]
+async fn changes_how_a_table_is_built() {
+    let mut s = setup(
+        "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, age INT); INSERT INTO people VALUES (1, 'Ann', 5);
+         CREATE VIEW seen AS SELECT id FROM people",
+    )
+    .await;
+    let sql = s.build(
+        "people",
+        json!({"do": "add_column", "name": "we\"ird", "kind": "TEXT", "required": true, "default": "'new'"}),
+    );
+    assert_eq!(
+        sql.await.unwrap(),
+        r#"ALTER TABLE "people" ADD COLUMN "we""ird" TEXT DEFAULT 'new' NOT NULL"#
+    );
+    s.build("people", json!({"do": "drop_column", "column": "we\"ird"})).await.unwrap();
+    s.build("people", json!({"do": "change_column", "column": "name", "name": "title"})).await.unwrap();
+    assert!(
+        s.build("people", json!({"do": "change_column", "column": "title", "kind": "INT"})).await.is_err()
+    );
+    s.build("people", json!({"do": "add_index", "name": "by_age", "columns": ["age"], "unique": false}))
+        .await
+        .unwrap();
+    // SQLite refuses this while an index needs it.
+    assert!(s.build("people", json!({"do": "drop_column", "column": "age"})).await.is_err());
+    s.build("people", json!({"do": "drop_index", "name": "by_age"})).await.unwrap();
+    s.build("people", json!({"do": "drop_column", "column": "age"})).await.unwrap();
+    let drop = alter(json!({"do": "drop_column", "column": "title"}));
+    let other = vec!["DROP TABLE people".to_owned()];
+    assert!(s.db.alter((None, "people"), &drop, Some(&other)).await.is_err());
+    assert!(s.db.alter((None, "seen"), &drop, None).await.is_err());
+    s.build("people", json!({"do": "rename_table", "to": "persons"})).await.unwrap();
+    assert_eq!(s.dump("persons"), ["Integer(1)|Text([65, 110, 110])"]);
+}
+
+#[tokio::test]
+async fn desktop_changes_execute_once() {
+    let mut s = setup("CREATE TABLE seed (id INTEGER)").await;
+    let db = &mut s.db;
+    assert_eq!(db.editor_change("-- note\nUPDATE t SET n = 2;").unwrap().as_deref(), Some("UPDATE"));
+    assert!(db.editor_change("SELECT 1").unwrap().is_none());
+    db.execute_change("CREATE TABLE manual_sql (n INTEGER)").await.unwrap();
+    assert_eq!(db.execute_change("INSERT INTO manual_sql VALUES (1)").await.unwrap(), 1);
+    assert!(db.execute_change("DELETE FROM manual_sql; DROP TABLE manual_sql").await.is_err());
+    assert_eq!(db.execute_change("UPDATE manual_sql SET n = 2").await.unwrap(), 1);
+    db.execute_change("ALTER TABLE manual_sql ADD COLUMN label TEXT").await.unwrap();
+    let page = db.query("SELECT n, label FROM manual_sql", false).await.unwrap();
+    assert_eq!(page.rows[0].cells[0].text.as_deref(), Some("2"));
+    assert_eq!(db.execute_change("DELETE FROM manual_sql").await.unwrap(), 1);
+    db.execute_change("DROP TABLE manual_sql").await.unwrap();
+}
