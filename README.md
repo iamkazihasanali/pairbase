@@ -101,7 +101,7 @@ This starts throwaway databases in a temporary folder and removes them afterward
 
 The installers are for macOS 14.5 or newer (Apple silicon and Intel in one app), Windows (x64) and Ubuntu 22.04 or newer (x64, as `.deb` and `.AppImage`). AI access doesn't work on Windows yet. The Windows installer isn't signed with a certificate, so Windows warns about it.
 
-Pairbase looks for a new version on GitHub when it opens and every six hours. It installs one only when you choose "Update and restart", and only if it is signed with the project's update key.
+Pairbase looks for a new version on GitHub when it opens and every six hours. It asks once about each new version, and after that a small update button stays in the list on the left and at the top of the Dashboard. It installs one only when you choose "Update and restart", and only if it is signed with the project's update key.
 
 To release a version, on the Mac that has the certificate and the keys:
 
