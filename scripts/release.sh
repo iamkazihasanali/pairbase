@@ -48,10 +48,11 @@ build_mac() {
   mkdir "$work/disk"
   ditto "$app" "$work/disk/Pairbase.app"
   ln -s /Applications "$work/disk/Applications"
-  hdiutil create -quiet -volname Pairbase -srcfolder "$work/disk" -format UDZO "$out/Pairbase_${version}_universal.dmg"
-  codesign --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$out/Pairbase_${version}_universal.dmg"
-  notarize "$out/Pairbase_${version}_universal.dmg"
-  xcrun stapler staple "$out/Pairbase_${version}_universal.dmg"
+  # No version in the name, so that the link in the README always gets the newest.
+  hdiutil create -quiet -volname Pairbase -srcfolder "$work/disk" -format UDZO "$out/Pairbase.dmg"
+  codesign --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$out/Pairbase.dmg"
+  notarize "$out/Pairbase.dmg"
+  xcrun stapler staple "$out/Pairbase.dmg"
 
   # Without this, tar adds files that break the app's signature.
   COPYFILE_DISABLE=1 tar -czf "$out/Pairbase_${version}_universal.app.tar.gz" -C "$(dirname "$app")" Pairbase.app
