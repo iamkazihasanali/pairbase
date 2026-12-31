@@ -178,7 +178,11 @@ pub enum Error {
     TooManyRows(usize),
     #[error("one of the approved rows is not part of the preview")]
     NotInPreview,
-    #[error("{} row(s) were changed by someone else in the meantime, so nothing was done", .0.len())]
+    #[error(
+        "{} {} changed by someone else in the meantime, so nothing was done",
+        .0.len(),
+        if .0.len() == 1 { "row was" } else { "rows were" }
+    )]
     Conflict(Vec<Vec<String>>),
     #[error(
         "the database produced a different result from the one that was approved, so nothing was changed"

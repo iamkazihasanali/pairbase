@@ -1,6 +1,18 @@
 # Pairbase
 
-The database app for you and your AI. Open source, and in early development: there is no app to install yet.
+The database app for you and your AI. Open source, and in early development.
+
+## Install
+
+On a Mac (macOS 14.5 or newer, Apple silicon or Intel), [download Pairbase.dmg](https://github.com/iamkazihasanali/pairbase/releases/latest/download/Pairbase.dmg), open it and drag Pairbase to Applications. Or paste this in Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iamkazihasanali/pairbase/main/scripts/install.sh | sh
+```
+
+For Windows and Ubuntu, take the installer from the [latest release](https://github.com/iamkazihasanali/pairbase/releases/latest). Pairbase tells you when there is a new version.
+
+## What is in here
 
 - `crates/pairbase-app/`: the desktop app. It connects to real PostgreSQL, MySQL, MariaDB, SQLite and MongoDB databases.
 - `mockup/`: a clickable design with made-up data.
@@ -8,7 +20,7 @@ The database app for you and your AI. Open source, and in early development: the
 
 ## The desktop app
 
-`scripts/app.sh` builds `target/Pairbase.app` with Tauri 2 and opens it (macOS only; see [Releases](#releases) for the installers). It works with PostgreSQL, MySQL, MariaDB, SQLite and MongoDB.
+To build it yourself, `scripts/app.sh` makes `target/Pairbase.app` with Tauri 2 and opens it (macOS only, needs Rust). It works with PostgreSQL, MySQL, MariaDB, SQLite and MongoDB.
 
 `scripts/dev.sh` runs it for working on it: saving a file in `crates/pairbase-app/ui` shows up in the open window. Styles change in place; anything else loads the page again, which drops edits you haven't saved. Changes to the Rust code need a restart. It needs Python 3 and opens your real connections, unless you set `PAIRBASE_DIR` to another folder.
 
@@ -93,8 +105,8 @@ Pairbase looks for a new version on GitHub when it opens and every six hours. It
 
 To release a version, on the Mac that has the certificate and the keys:
 
-1. Change `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and commit.
-2. Tag it, for example `git tag v0.1.0`, and push the branch and the tag. GitHub then builds for Windows and Ubuntu.
+1. Change `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main` with a pull request.
+2. Get the merged `main`, tag it, for example `git tag v0.1.0`, and push the tag. GitHub then builds for Windows and Ubuntu.
 3. Run `scripts/release.sh`. It builds and notarizes the Mac app, waits for GitHub's files, signs the updates and publishes the release.
 
 `scripts/release.sh mac` only builds the Mac app, into `target/release-files/`. The update key is `~/.tauri/pairbase.key`. Without it, installed apps can never be updated again, so keep a backup somewhere safe and never commit it.
