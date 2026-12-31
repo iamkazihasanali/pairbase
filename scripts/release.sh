@@ -61,9 +61,13 @@ build_mac() {
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# Every version says what is new in it, in its release notes. The website shows them.
+notes="$(awk -v v="## $version" '$0 == v {show = 1; next} /^## / {show = 0} show' CHANGELOG.md)"
+
 case "${1:-all}" in
   mac) ;;
   all)
+    [ -n "$notes" ] || stop "CHANGELOG.md has no '## $version' section"
     [ -f "$key" ] || stop "The update key is missing: $key"
     command -v gh >/dev/null || stop "GitHub's command line tool is missing: brew install gh, then gh auth login"
     [ -z "$(git status --porcelain)" ] || stop "There are changes that aren't committed"
@@ -112,4 +116,4 @@ now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"
 PY
 rm "$out"/*.sig
 # Installed apps see the release as soon as it is public, so all files go in first.
-gh release create "$tag" "$out"/* -R "$repo" --verify-tag --title "Pairbase $version" --generate-notes
+gh release create "$tag" "$out"/* -R "$repo" --verify-tag --title "Pairbase $version" --notes "$notes"

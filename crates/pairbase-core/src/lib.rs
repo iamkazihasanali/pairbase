@@ -3,6 +3,7 @@
 //! The desktop app and the AI connection both go through this crate, so the
 //! same safety rules hold for people and for AI tools.
 
+mod alter;
 mod browse;
 mod connection;
 mod dump;
@@ -19,6 +20,7 @@ mod ssh;
 mod ssl;
 mod words;
 
+pub use alter::Alter;
 pub use browse::{Cell, Count, Field, Look, Page, PageRow, Sort, TableInfo, Target};
 pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl, with_database};
 pub use dump::{About, ColumnInfo, Dumped, IndexInfo, Link};
@@ -250,6 +252,32 @@ impl Database {
         }
     }
 
+    /// The desktop editor asks for confirmation for changes. All other input
+    /// stays on the existing read-only path. The driver enforces one statement.
+    pub fn editor_change(&self, sql: &str) -> Result<Option<String>> {
+        let tokens = words::words(words::one_query(sql)?, matches!(self.0, Kind::Mysql(_)))?;
+        let Some((verb, _)) = tokens.first() else { return Ok(None) };
+        Ok(match verb.as_str() {
+            "insert" | "update" | "delete" | "replace" | "merge" | "create" | "alter" | "drop"
+            | "truncate" | "rename" => Some(verb.to_uppercase()),
+            _ => None,
+        })
+    }
+
+    /// Execute one explicitly confirmed desktop change. No journal or automatic retry.
+    pub async fn execute_change(&mut self, sql: &str) -> Result<u64> {
+        if self.editor_change(sql)?.is_none() {
+            return Err(Error::BadChange("expected one data or schema change".into()));
+        }
+        let sql = words::one_query(sql)?;
+        match &mut self.0 {
+            Kind::Postgres(db) => db.execute_change(sql).await,
+            Kind::Mysql(db) => db.execute_change(sql).await,
+            Kind::Sqlite(db) => db.execute_change(sql).await,
+            Kind::Mongo(_) => Err(Error::Unsupported("SQL".into(), "MongoDB doesn't use it".into())),
+        }
+    }
+
     /// Runs a query again for one whole value of its result, by position.
     pub async fn query_value(&mut self, sql: &str, row: usize, column: usize) -> Result<Option<String>> {
         match &mut self.0 {
@@ -296,6 +324,27 @@ impl Database {
             Kind::Mysql(db) => db.dump(name, out).await,
             Kind::Sqlite(db) => db.dump(name, out).await,
             Kind::Mongo(_) => Err(Error::Unsupported("a dump".into(), "MongoDB doesn't use SQL".into())),
+        }
+    }
+
+    /// Changes how a table is built. Without `approved` it only tells the SQL
+    /// this takes. With that same SQL as `approved`, it runs.
+    ///
+    /// There is no undo for this, so a person has to see the SQL in between.
+    pub async fn alter(
+        &mut self,
+        (schema, table): (Option<&str>, &str),
+        change: &Alter,
+        approved: Option<&[String]>,
+    ) -> Result<Vec<String>> {
+        change.check()?;
+        match &mut self.0 {
+            Kind::Postgres(db) => db.alter((schema.unwrap_or("public"), table), change, approved).await,
+            Kind::Mysql(db) => db.alter(table, change, approved).await,
+            Kind::Sqlite(db) => db.alter(table, change, approved).await,
+            Kind::Mongo(_) => {
+                Err(Error::Unsupported("the structure".into(), "MongoDB doesn't keep one".into()))
+            }
         }
     }
 

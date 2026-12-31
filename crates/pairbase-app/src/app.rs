@@ -17,8 +17,8 @@ use std::{
 };
 
 use pairbase_core::{
-    Action, Approved, Cell, Change, Connection, Database, Entry, Error, Image, Journal, Look, Page, Place,
-    Preview, RowChange,
+    Action, Alter, Approved, Cell, Change, Connection, Database, Entry, Error, Image, Journal, Look, Page,
+    Place, Preview, RowChange,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -120,9 +120,25 @@ pub enum Request {
         #[serde(default)]
         table: Option<Named>,
     },
+    /// Changes how a table is built. Without `approved` this only answers with
+    /// the SQL, and with exactly that SQL it runs. AI tools can't ask for this.
+    Alter {
+        id: String,
+        table: Named,
+        change: Alter,
+        #[serde(default)]
+        approved: Option<Vec<String>>,
+    },
     /// Every table and how they link, for a diagram.
     Map {
         id: String,
+    },
+    /// Only the desktop editor. Never exposed through the AI Ask enum.
+    Editor {
+        id: String,
+        sql: String,
+        #[serde(default)]
+        confirmed: bool,
     },
     Query {
         id: String,
@@ -161,10 +177,13 @@ pub enum Request {
     AiWaiting,
     /// What AI tools may do.
     AiRules,
-    /// Shares a connection with AI tools, or stops that.
+    /// Shares a database with AI tools, or stops that. With `every`, all
+    /// databases on the server of a connection.
     AiLevel {
         id: String,
         level: Option<Level>,
+        #[serde(default)]
+        every: bool,
     },
     AiRevoke {
         rule: Uuid,
@@ -548,7 +567,34 @@ impl App {
                 };
                 out(self.read(&id, READ, stop, about).await?)
             }
+            Request::Alter { id, table, change, approved } => {
+                let at = (table.schema.as_deref(), table.name.as_str());
+                if approved.is_none() {
+                    let plan = async |db: &mut Database| db.alter(at, &change, None).await;
+                    return Ok(out(self.read(&id, READ, stop, plan).await?));
+                }
+                let mut open = self.ready(&id, Duration::ZERO, stop).await?;
+                let work = timeout(WRITE, open.db.alter(at, &change, approved.as_deref())).await;
+                out(finished(work, &mut open)?)
+            }
             Request::Map { id } => out(self.read(&id, READ, stop, async |db| db.map().await).await?),
+            Request::Editor { id, sql, confirmed } => {
+                let mut open = self.ready(&id, IDLE, stop).await?;
+                if let Some(verb) = open.db.editor_change(&sql)? {
+                    if !confirmed {
+                        return Ok(json!({"review": verb}));
+                    }
+                    let result = timeout(WRITE, open.db.execute_change(&sql)).await;
+                    let outcome = finished(result, &mut open);
+                    // Do not reuse session state left by user-authored SQL.
+                    open.lost = true;
+                    json!({"affected": outcome?, "verb": verb})
+                } else {
+                    let page = Self::read_with(open, READ, stop, async move |db| db.query(&sql, false).await)
+                        .await?;
+                    json!({"page": page})
+                }
+            }
             Request::Query { id, sql } => {
                 out(self.read(&id, READ, stop, async move |db| db.query(&sql, false).await).await?)
             }
@@ -589,7 +635,7 @@ impl App {
             }
             Request::AiWaiting => self.ai_waiting(),
             Request::AiRules => self.ai_rules().await?,
-            Request::AiLevel { id, level } => self.ai_level(id, level).await?,
+            Request::AiLevel { id, level, every } => self.ai_level(id, level, every).await?,
             Request::AiRevoke { rule } => self.ai_revoke(rule).await?,
             Request::AiLook { change } => self.ai_look(change)?,
             Request::AiApprove { change, rows, lasts } => self.ai_approve(change, rows, lasts).await?,
@@ -1102,10 +1148,7 @@ fn write_list(dir: &Path, saved: &[Saved]) -> Result<()> {
 }
 
 /// What came of saving, if the database ever said.
-fn finished(
-    work: Result<Result<Entry, Error>, tokio::time::error::Elapsed>,
-    open: &mut Open,
-) -> Result<Entry> {
+fn finished<T>(work: Result<Result<T, Error>, tokio::time::error::Elapsed>, open: &mut Open) -> Result<T> {
     open.used = Instant::now();
     open.lost = work.is_err();
     match work {

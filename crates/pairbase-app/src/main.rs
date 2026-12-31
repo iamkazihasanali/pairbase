@@ -5,6 +5,7 @@
 mod app;
 #[cfg(unix)]
 mod relay;
+mod sample;
 #[cfg(unix)]
 mod socket;
 mod tools;
@@ -207,11 +208,21 @@ fn ring(app: &AppHandle, person: bool, saved: Option<serde_json::Value>) {
     }
 }
 
-fn start(window: &AppHandle) -> Started {
-    let dir = match (cfg!(unix), data_dir()) {
+fn storage_dir(window: &AppHandle) -> Result<PathBuf, String> {
+    Ok(match (cfg!(unix), data_dir()) {
         (true, Some(dir)) => dir,
         _ => window.path().app_data_dir().map_err(|e| e.to_string())?,
-    };
+    })
+}
+
+#[tauri::command]
+async fn sample_database(app: AppHandle) -> Result<String, String> {
+    let dir = storage_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || sample::create(&dir)).await.map_err(|e| e.to_string())?
+}
+
+fn start(window: &AppHandle) -> Started {
+    let dir = storage_dir(window)?;
     let app = App::new(dir.clone(), Keychain).map_err(|e| e.message)?;
     let handle = window.clone();
     app.on_ai(move |person, saved| ring(&handle, person, saved));
@@ -258,6 +269,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             run,
             pick_file,
+            sample_database,
             export,
             import,
             dump,

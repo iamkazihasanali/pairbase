@@ -1,6 +1,7 @@
 //! SQLite: a file on this computer, read and written by the library inside
 //! Pairbase. There is no server.
 
+mod alter;
 mod details;
 mod dump;
 mod map;
@@ -221,6 +222,25 @@ impl Sqlite {
             let from = table.matching(&look, &mut values)?;
             let sql = format!("SELECT count(*) FROM (SELECT 1 FROM {from} LIMIT {})", MAX_COUNT + 1);
             Ok(Count::new(s.db.query_row(&sql, params_from_iter(&values), |r| r.get(0))?))
+        })
+        .await
+    }
+
+    pub async fn execute_change(&mut self, sql: &str) -> Result<u64> {
+        use rusqlite::fallible_iterator::FallibleIterator;
+        let sql = sql.to_owned();
+        self.work(true, 290, move |s| {
+            let mut statements = rusqlite::Batch::new(s.db, &sql);
+            let mut statement = statements.next()?.ok_or_else(|| Error::BadChange("no SQL given".into()))?;
+            if statements.next()?.is_some() {
+                return Err(Error::BadChange("run one statement at a time".into()));
+            }
+            if statement.column_count() != 0 {
+                return Err(Error::BadChange("remove RETURNING and run a separate SELECT".into()));
+            }
+            let count = statement.execute([])?;
+            s.db.execute_batch("COMMIT")?;
+            Ok(count as u64)
         })
         .await
     }

@@ -507,3 +507,44 @@ async fn reaches_every_database_of_one_connection() {
     assert!(app.open.lock().await.is_empty());
     assert!(ask(&app, json!({"do": "tables", "id": other})).await.is_err());
 }
+
+#[tokio::test]
+async fn sample_shop_opens_with_properties_and_read_only_starters() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path().to_owned(), Memory::default()).unwrap();
+    let file = crate::sample::create(dir.path()).unwrap();
+    let link = format!("sqlite://{}", file.replace(' ', "%20"));
+    let to = json!({"link": link, "password": null, "place": "local"});
+    let saved =
+        ask(&app, json!({"do": "connect", "name": "Sample shop", "to": to, "keep": true})).await.unwrap();
+    let id = &saved["id"];
+    let tables = ask(&app, json!({"do": "tables", "id": id})).await.unwrap();
+    assert!(tables.as_array().unwrap().iter().any(|t| t["name"] == "orders"));
+    let about = ask(&app, json!({"do": "about", "id": id, "table": {"name": "orders"}})).await.unwrap();
+    assert_eq!(about["columns"].as_array().unwrap().len(), 5);
+    assert_eq!(about["links"][0]["table"], "customers");
+    for (sql, n) in [(r#"SELECT * FROM "orders" LIMIT 100;"#, 5), (r#"SELECT COUNT(*) FROM "orders";"#, 1)] {
+        let page = ask(&app, json!({"do": "query", "id": id, "sql": sql})).await.unwrap();
+        assert_eq!(page["rows"].as_array().unwrap().len(), n);
+    }
+    assert!(ask(&app, json!({"do": "query", "id": id, "sql": "DELETE FROM orders"})).await.is_err());
+}
+
+#[tokio::test]
+async fn editor_reviews_before_writing_and_is_not_an_ai_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path().to_owned(), Memory::default()).unwrap();
+    let file = crate::sample::create(dir.path()).unwrap();
+    let link = format!("sqlite://{}", file.replace(' ', "%20"));
+    let to = json!({"link": link, "password": null, "place": "local"});
+    let saved = ask(&app, json!({"do":"connect","name":"Test","to":to,"keep":true})).await.unwrap();
+    let id = &saved["id"];
+    let mut change = json!({"do":"editor","id":id,"sql":"DELETE FROM orders WHERE id = 4571"});
+    let read = json!({"do":"editor","id":id,"sql":"SELECT * FROM orders"});
+    assert_eq!(ask(&app, change.clone()).await.unwrap()["review"], "DELETE");
+    assert_eq!(ask(&app, read.clone()).await.unwrap()["page"]["rows"].as_array().unwrap().len(), 5);
+    change["confirmed"] = json!(true);
+    assert!(serde_json::from_value::<Ask>(change.clone()).is_err());
+    assert_eq!(ask(&app, change).await.unwrap()["affected"], 1);
+    assert_eq!(ask(&app, read).await.unwrap()["page"]["rows"].as_array().unwrap().len(), 4);
+}

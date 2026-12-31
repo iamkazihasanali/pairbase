@@ -2,6 +2,13 @@
 
 The database app for you and your AI. Open source, and in early development.
 
+[Website](https://pairbase.onekazi.com) · [Docs](https://pairbase.onekazi.com/docs/) · [Download](https://github.com/iamkazihasanali/pairbase/releases/latest)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/browse-dark.webp">
+  <img alt="The orders table in Pairbase with two changed values marked in yellow and a bar that says nothing is saved yet" src="docs/screenshots/browse-light.webp">
+</picture>
+
 ## Install
 
 On a Mac (macOS 14.5 or newer, Apple silicon or Intel), [download Pairbase.dmg](https://github.com/iamkazihasanali/pairbase/releases/latest/download/Pairbase.dmg), open it and drag Pairbase to Applications. Or paste this in Terminal:
@@ -11,6 +18,54 @@ curl -fsSL https://raw.githubusercontent.com/iamkazihasanali/pairbase/main/scrip
 ```
 
 For Windows and Ubuntu, take the installer from the [latest release](https://github.com/iamkazihasanali/pairbase/releases/latest). Pairbase tells you when there is a new version.
+
+## A look inside
+
+**Every change takes the same path.** First you see each row before and after. Later you can take it back.
+
+<table>
+<tr>
+<td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-close-dark.webp">
+  <img alt="The review screen, listing each changed row with its value now and after" src="docs/screenshots/review-close-light.webp">
+</picture>
+
+</td>
+<td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/undo-close-dark.webp">
+  <img alt="The undo screen for a change to three rows, with the values before and after" src="docs/screenshots/undo-close-light.webp">
+</picture>
+
+</td>
+</tr>
+</table>
+
+**Your AI asks. You answer.** Each suggestion opens with the tool's reason and the exact rows.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-approve-close-dark.webp">
+  <img alt="Pairbase asking whether Claude Code may change three rows in orders, with its reason and the values before and after" src="docs/screenshots/ai-approve-close-light.webp">
+</picture>
+
+**Paste a URL and plug in.** Behind SSH, a drawing shows how far the connection got.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/connect-ssh-dark.webp">
+  <img alt="A new connection through an SSH server, with a drawing of the cable from this computer to the database" src="docs/screenshots/connect-ssh-light.webp">
+</picture>
+
+**See how the tables hang together.** Pairbase draws the whole database from its foreign keys.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diagram-dark.webp">
+  <img alt="A diagram of seven tables in a sample shop database and the links between them" src="docs/screenshots/diagram-light.webp">
+</picture>
+
+All the data in these pictures is invented.
 
 ## What is in here
 
@@ -24,23 +79,23 @@ To build it yourself, `scripts/app.sh` makes `target/Pairbase.app` with Tauri 2 
 
 `scripts/dev.sh` runs it for working on it: saving a file in `crates/pairbase-app/ui` shows up in the open window. Styles change in place; anything else loads the page again, which drops edits you haven't saved. Changes to the Rust code need a restart. It needs Python 3 and opens your real connections, unless you set `PAIRBASE_DIR` to another folder.
 
-- **Dashboard.** Opens first. It shows your databases, changes from AI tools that wait for your approval, and recent changes you can undo.
+- **Dashboard.** Opens first. Try a sample database creates a new local SQLite file with customers and orders. Pin a connection, label its environment, and see how many rows have unsaved edits. It shows your databases and changes from AI tools that wait for your approval.
 
-- **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter the details one by one" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. They start closed, and each is read only when you open it. AI tools still only reach the database the connection starts with. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
+- **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter details manually" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. They start closed, and each is read only when you open it. AI tools only reach the ones you share with them. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
 - **Browse.** Search all columns, filter with one or more conditions, sort by one or more columns, hide columns, and follow a link to the row it points to. The first 200 rows load at once, and more when you scroll to the end, up to 10,000. You can choose how many to load at a time.
-- **Properties.** The button on the right edge opens a panel about the table on screen: size, columns with their defaults and comments, links to and from other tables, indexes, and the SQL that makes it (all but MongoDB, which shows the fields of recent documents). It only reads, and only while it is open. Drag its edge to change the width.
-- **Diagram** (all but MongoDB). The second button on the right edge draws the table on screen and the ones it links with. "Diagram" in the list draws the whole database. Drag to move, pinch or Ctrl-scroll to zoom, point at a table to bring out its links, and click it to open it.
-- **Change.** Double-click a value, add a row, or choose rows to delete. Nothing is saved until you have reviewed it, and "Changes" can undo it, with the same connection that made it. Closing the window with unsaved edits asks first.
-- **SQL query** (all but MongoDB). Only reads: the database itself refuses changes from there. `EXPLAIN` works too, and `SHOW` where the database has it. Open a value to see all of it.
+- **Properties.** Every table has two tabs: Data, with its rows, and Properties, with its size, columns, indexes, links to and from other tables, and the SQL that makes it (MongoDB shows the fields of recent documents). There you can rename the table, add, change and delete columns, and add and delete indexes. You see the exact SQL before anything runs, and only that SQL runs. These changes can't be undone in Pairbase. SQLite can't change the type, default or required setting of a column that is already there. AI tools can't change how a table is built.
+- **Diagram** (all but MongoDB). The button on the right edge draws the table on screen and the ones it links with. "Diagram" in the list draws the whole database. Drag to move, pinch or Ctrl-scroll to zoom, point at a table to bring out its links, and click it to open it.
+- **Change.** Double-click a value, right-click a row or a column name for more, add a row, or press Select to choose rows to copy or delete. Nothing is saved until you have reviewed it, and "Changes" can undo it, with the same connection that made it. Closing the window with unsaved edits asks first.
+- **SQL query** (all but MongoDB). Choose **Query table** from Data or Properties to start with the first 100 rows. The editor keeps existing SQL and offers row and count queries for the current table. Only reads: the database itself refuses changes from there. `EXPLAIN` works too, and `SHOW` where the database has it. While you type, it suggests keywords, functions, tables, columns and joins along foreign keys, by the rules of the database you are in. Tab or Enter takes one, Escape closes the list and Ctrl+Space opens it. Open a value to see all of it.
 - **Lost connections.** Pairbase checks that a connection still answers before using it, and connects again if it doesn't. Anything slow has a Stop button, and a new search stops the one before it.
 - **Save as CSV or JSON.** Up to 10,000 rows for one file.
 - **Right-click** a table or database in the list. Refresh it, copy its name, see its properties, or save it as SQL with every row (all but MongoDB). Import a CSV or JSON file into a table (MongoDB takes only JSON), or truncate it: up to 10,000 rows, and both are reviewed first and can be undone. The SQL file leaves out functions, triggers and access rights; for SQLite it only leaves out virtual tables.
 
-Passwords are kept in the Mac's keychain, or not at all if you turn off "Remember passwords". The list of connections has no passwords in it. After a rebuild, macOS may ask again whether Pairbase can use the keychain.
+Passwords are kept in the Mac's keychain. Pairbase says so before it saves one, and you can choose not to save it or turn off "Remember passwords". The list of connections has no passwords in it. If you build it yourself, macOS asks again after every rebuild whether Pairbase can use the keychain, unless `APPLE_SIGNING_IDENTITY` in `.env` names your signing certificate.
 
 ## AI access
 
-Claude Code, Claude Desktop, Codex, Antigravity and Cursor can read your databases and suggest changes through Pairbase. Under "AI access", connect the tool, then choose what it may do with each database: nothing (the default), only look, or suggest changes. Pairbase opens by itself when a tool needs it. Other tools that speak MCP can start `Pairbase.app/Contents/MacOS/Pairbase mcp`.
+Claude Code, Claude Desktop, Codex, Antigravity and Cursor can read your databases and suggest changes through Pairbase. Under "AI access", connect the tool, then choose what it may do with each database: nothing (the default), only look, or suggest changes. If a connection shows every database on its server, set all of them at once, then change single ones under "Each database". Pairbase opens by itself when a tool needs it. Other tools that speak MCP can start `Pairbase.app/Contents/MacOS/Pairbase mcp`.
 
 - **You decide.** When a tool suggests a change, Pairbase comes to the front and shows its reason, what can happen, and each row before and after (the first 200 if there are more). Deletes, changes to more than 10 rows, whole tables and emptied values are marked as risky. Nothing is saved until you approve it, and Changes can undo it.
 - **Once, today or always.** Approving for longer covers the same tool, database, table, action and columns, up to as many rows at a time as you approved (at least 10) and ten times that in an hour. Anything else asks again, and a change to a whole table always does. Changes saved this way still show up in Changes. Take a permission back under "AI access".
@@ -105,9 +160,9 @@ Pairbase looks for a new version on GitHub when it opens and every six hours. It
 
 To release a version, on the Mac that has the certificate and the keys:
 
-1. Change `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main` with a pull request.
+1. Change `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, say what is new under `## <version>` in [`CHANGELOG.md`](CHANGELOG.md), and merge it into `main` with a pull request.
 2. Get the merged `main`, tag it, for example `git tag v0.1.0`, and push the tag. GitHub then builds for Windows and Ubuntu.
-3. Run `scripts/release.sh`. It builds and notarizes the Mac app, waits for GitHub's files, signs the updates and publishes the release.
+3. Run `scripts/release.sh`. It builds and notarizes the Mac app, waits for GitHub's files, signs the updates and publishes the release. The website reads the release from GitHub, so it needs no change.
 
 `scripts/release.sh mac` only builds the Mac app, into `target/release-files/`. The update key is `~/.tauri/pairbase.key`. Without it, installed apps can never be updated again, so keep a backup somewhere safe and never commit it.
 

@@ -35,6 +35,10 @@ const SHOWN: usize = 200;
 /// AI tools give up after a minute, so everything has to answer before that.
 const SOON: Duration = Duration::from_secs(45);
 const CHECK: Duration = Duration::from_secs(25);
+/// How long a server may take to list its databases.
+const LISTING: Duration = Duration::from_secs(12);
+/// Between the names of a connection and of a database on its server.
+const WITHIN: &str = " / ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -311,11 +315,74 @@ impl Grant {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Rules {
-    /// By connection. One that isn't here is off.
+    /// By connection: for every database on its server, also later ones.
     #[serde(default)]
-    access: HashMap<String, Level>,
+    every: HashMap<String, Level>,
+    /// For one database, whatever `every` says. The id of a connection stands
+    /// for the database it starts with, `connection/name` for another one.
+    /// `None` is off. Without an entry in either, it is off too.
+    #[serde(default)]
+    access: HashMap<String, Option<Level>>,
     #[serde(default)]
     allow: Vec<Grant>,
+}
+
+impl Rules {
+    /// What AI tools may do with a database of this connection.
+    fn level(&self, saved: &Saved, name: Option<&str>) -> Option<Level> {
+        let start = start_of(&saved.to);
+        let own = if name.is_none() || name == start.as_deref() {
+            if saved.all && start.is_none() {
+                // Nobody can say yet which one it is, so it could be one that is off.
+                return None;
+            }
+            let named = || self.access.get(&format!("{}/{}", saved.id, start.as_deref()?));
+            self.access.get(&saved.id).or_else(named)
+        } else if saved.all {
+            self.access.get(&key_for(saved, name))
+        } else {
+            return None;
+        };
+        own.copied().unwrap_or_else(|| self.every.get(&saved.id).copied())
+    }
+
+    /// The same for an id such as `connection/name`.
+    fn level_of(&self, saved: &[Saved], id: &str) -> Option<Level> {
+        let (id, name) = split_id(id);
+        self.level(saved.iter().find(|s| s.id == id)?, name)
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.every.remove(id);
+        self.access.retain(|key, _| split_id(key).0 != id);
+    }
+}
+
+/// The id of a database of this connection. The one it starts with has only one.
+fn key_for(saved: &Saved, name: Option<&str>) -> String {
+    match name {
+        Some(name) if start_of(&saved.to).as_deref() != Some(name) => format!("{}/{name}", saved.id),
+        _ => saved.id.clone(),
+    }
+}
+
+/// The database a connection starts with, if its link names one.
+fn start_of(to: &Value) -> Option<String> {
+    let link = to["link"].as_str()?;
+    let (rest, options) = link.split_once('?').unwrap_or((link, ""));
+    let rest = rest.split('#').next()?;
+    let path = rest.split_once("://")?.1.split_once('/').map_or("", |(_, path)| path);
+    let option = || options.split('&').find_map(|o| o.strip_prefix("dbname="));
+    let name = if path.is_empty() { option()? } else { path };
+    Some(decoded(name).unwrap_or_else(|| name.into())).filter(|n| !n.is_empty())
+}
+
+/// The same answer whether it exists or not.
+fn not_shared(name: &str) -> Problem {
+    problem(format!(
+        "no database called “{}” is shared with AI tools; list_connections shows the ones that are",
+        line(name, 80)
+    ))
 }
 
 /// How long an approval counts.
@@ -455,10 +522,11 @@ impl Ai {
         }
     }
 
-    /// Closes an AI tool's connection and answers what is waiting for it.
-    async fn cut_off(&self, connection: &str, why: &'static str) {
-        self.open.lock().await.remove(connection);
-        for s in self.list().iter_mut().filter(|s| s.facts.connection == connection && s.asks()) {
+    /// Closes the AI tools' connections to these databases and answers what is
+    /// waiting for them.
+    async fn cut_off(&self, ends: impl Fn(&str) -> bool, why: &'static str) {
+        self.open.lock().await.retain(|id, _| !ends(id));
+        for s in self.list().iter_mut().filter(|s| ends(&s.facts.connection) && s.asks()) {
             s.settle(Outcome::Rejected(why));
         }
         self.ring(false, None);
@@ -519,26 +587,55 @@ impl App {
         let rules = self.rules().await?;
         let allow: Vec<_> = rules.allow.iter().filter(|g| g.lasts()).collect();
         let (seen, trouble) = (hold(&self.ai.seen).clone(), hold(&self.ai.trouble).clone());
-        Ok(json!({ "access": rules.access, "allow": allow, "seen": seen, "trouble": trouble }))
+        let saved = self.saved.lock().await;
+        let starts: HashMap<_, _> = saved.iter().map(|s| (&s.id, start_of(&s.to))).collect();
+        Ok(json!({
+            "every": rules.every, "access": rules.access, "starts": starts,
+            "allow": allow, "seen": seen, "trouble": trouble,
+        }))
     }
 
-    pub(super) async fn ai_level(&self, id: String, level: Option<Level>) -> Result<Value> {
-        if level.is_some() && !self.saved.lock().await.iter().any(|s| s.id == id) {
-            return Err(problem("this connection is gone"));
+    /// Shares one database, or with `every` all of a connection. That replaces
+    /// what was set for single ones.
+    pub(super) async fn ai_level(&self, id: String, level: Option<Level>, every: bool) -> Result<Value> {
+        let saved = self.saved.lock().await.clone();
+        let (one, name) = split_id(&id);
+        let found = saved.iter().find(|s| s.id == one).ok_or_else(|| problem("this connection is gone"))?;
+        if name.is_some() && !found.all {
+            return Err(problem("this connection only shows one database"));
         }
         self.change_rules(|rules| {
-            match level {
-                Some(level) => rules.access.insert(id.clone(), level),
-                None => rules.access.remove(&id),
-            };
-            if level != Some(Level::Suggest) {
-                rules.allow.retain(|g| g.connection != id);
+            if every || !found.all {
+                rules.forget(one);
+                match level {
+                    Some(level) if found.all => drop(rules.every.insert(one.into(), level)),
+                    Some(level) => drop(rules.access.insert(one.into(), Some(level))),
+                    None => {}
+                }
+            } else {
+                let key = key_for(found, name);
+                if key == one
+                    && let Some(start) = start_of(&found.to)
+                {
+                    rules.access.remove(&format!("{one}/{start}"));
+                }
+                if level == rules.every.get(one).copied() {
+                    rules.access.remove(&key);
+                } else {
+                    rules.access.insert(key, level);
+                }
             }
+            let kept = |g: &Grant| {
+                split_id(&g.connection).0 != one
+                    || rules.level_of(&saved, &g.connection) == Some(Level::Suggest)
+            };
+            let allow = rules.allow.iter().filter(|g| kept(g)).cloned().collect();
+            rules.allow = allow;
         })
         .await?;
-        if level != Some(Level::Suggest) {
-            self.ai.cut_off(&id, "The person no longer allows changes to this database.").await;
-        }
+        let rules = self.rules().await?;
+        let ends = |id: &str| split_id(id).0 == one && rules.level_of(&saved, id) != Some(Level::Suggest);
+        self.ai.cut_off(ends, "The person no longer allows changes to this database.").await;
         self.ai_rules().await
     }
 
@@ -616,18 +713,18 @@ impl App {
     /// Forgets everything about a connection that is gone or leads elsewhere.
     pub(super) async fn ai_forget(&self, id: &str) -> Result<()> {
         self.change_rules(|rules| {
-            rules.access.remove(id);
-            rules.allow.retain(|g| g.connection != id);
+            rules.forget(id);
+            rules.allow.retain(|g| split_id(&g.connection).0 != id);
         })
         .await?;
-        self.ai.cut_off(id, "The connection was changed or removed.").await;
+        self.ai.cut_off(|other| split_id(other).0 == id, "The connection was changed or removed.").await;
         Ok(())
     }
 
     /// Lets go of the AI tools' own connection, so that the next request
     /// opens it with the new settings.
     pub(super) async fn ai_reconnect(&self, id: &str) {
-        self.ai.open.lock().await.remove(id);
+        self.ai.open.lock().await.retain(|other, _| split_id(other).0 != id);
     }
 
     // ---- Rules ----
@@ -680,33 +777,7 @@ impl App {
 
     async fn ai_answer(self: &Arc<Self>, who: &str, ask: Ask, stop: &Notify) -> Result<Value> {
         match ask {
-            Ask::ListConnections {} => {
-                let rules = self.rules().await?;
-                let saved = self.saved.lock().await;
-                let shared = saved.iter().filter_map(|s| {
-                    let level = rules.access.get(&s.id)?;
-                    let scheme = s.to["link"].as_str().and_then(|l| l.split(':').next()).unwrap_or_default();
-                    let kind = match scheme {
-                        "mysql" => "MySQL",
-                        "mariadb" => "MariaDB",
-                        "sqlite" => "SQLite",
-                        "mongodb" | "mongodb+srv" => "MongoDB",
-                        _ => "PostgreSQL",
-                    };
-                    Some(json!({
-                        "connection": s.name, "type": kind,
-                        "may_suggest_changes": *level == Level::Suggest,
-                    }))
-                });
-                let shared: Vec<_> = shared.collect();
-                let mut shown = json!({ "connections": shared });
-                if shared.is_empty() {
-                    shown["message"] =
-                        "No database is shared with AI tools. The person can change that in Pairbase, under AI access."
-                            .into();
-                }
-                Ok(shown)
-            }
+            Ask::ListConnections {} => self.ai_list(stop).await,
             Ask::ListTables { connection } => {
                 let tables = self.ai_read(&connection, stop, async |db| db.tables().await).await?;
                 Ok(json!({ "tables": tables }))
@@ -755,23 +826,79 @@ impl App {
         }
     }
 
-    /// The connection with this name, if it is shared for this.
+    /// The databases that are shared. A server is only asked for its list if
+    /// everything on it is.
+    async fn ai_list(&self, stop: &Notify) -> Result<Value> {
+        let rules = self.rules().await?;
+        let saved = self.saved.lock().await.clone();
+        let (mut shared, mut unsure) = (vec![], vec![]);
+        for s in &saved {
+            let mut add = |name: String, level: Level| {
+                shared.push(json!({
+                    "connection": name, "type": type_of(&s.to), "may_suggest_changes": level == Level::Suggest,
+                }));
+            };
+            if !s.all {
+                if let Some(level) = rules.level(s, None) {
+                    add(s.name.clone(), level);
+                }
+                continue;
+            }
+            let own = rules.access.iter().filter(|(_, level)| level.is_some());
+            let own = own.map(|(key, _)| split_id(key)).filter(|(id, _)| *id == s.id);
+            let mut names: BTreeSet<String> = own.filter_map(|(_, name)| name.map(Into::into)).collect();
+            let start = start_of(&s.to);
+            if rules.every.contains_key(&s.id) {
+                let list = async { timeout(LISTING, self.ai_databases(&s.id, LISTING / 2, stop)).await };
+                match if start.is_some() { list.await.ok().and_then(Result::ok) } else { None } {
+                    Some(list) => names.extend(list),
+                    None => unsure.push(s.name.as_str()),
+                }
+            }
+            names.extend(start);
+            for name in names {
+                if let Some(level) = rules.level(s, Some(&name)) {
+                    add(format!("{}{WITHIN}{name}", s.name), level);
+                }
+            }
+        }
+        let mut shown = json!({ "connections": shared });
+        if !unsure.is_empty() {
+            shown["message"] = format!(
+                "Not every database of {} could be listed. Ask the person to open it in Pairbase, then try again.",
+                unsure.join(", ")
+            )
+            .into();
+        } else if shared.is_empty() {
+            shown["message"] =
+                "No database is shared with AI tools. The person can change that in Pairbase, under AI access."
+                    .into();
+        }
+        Ok(shown)
+    }
+
+    /// The databases on the server of a connection.
+    async fn ai_databases(&self, id: &str, limit: Duration, stop: &Notify) -> Result<Vec<String>> {
+        let slot = Box::pin(self.ai_slot(id, stop)).await?;
+        Self::read_in(slot, limit, stop, async |db| db.databases().await).await
+    }
+
+    /// The id of the database with this name, if it is shared for this.
     async fn shared(&self, name: &str, need: Level) -> Result<String> {
-        let id = self.saved.lock().await.iter().find(|s| s.name == name).map(|s| s.id.clone());
-        let level = match &id {
-            Some(id) => self.rules().await?.access.get(id).copied(),
-            None => None,
-        };
-        match (id, level) {
-            (Some(_), Some(Level::Look)) if need == Level::Suggest => {
+        let saved = self.saved.lock().await.clone();
+        let inside =
+            |s: &'_ Saved| Some(name.strip_prefix(s.name.as_str())?.strip_prefix(WITHIN)?.to_owned());
+        let found = saved.iter().find(|s| s.name == name).map(|s| (s, None)).or_else(|| {
+            let ways = saved.iter().filter(|s| s.all).filter_map(|s| Some((s, Some(inside(s)?))));
+            ways.max_by_key(|(s, _)| s.name.len())
+        });
+        let Some((saved, inner)) = found else { return Err(not_shared(name)) };
+        match self.rules().await?.level(saved, inner.as_deref()) {
+            Some(Level::Look) if need == Level::Suggest => {
                 Err(problem("the person lets AI tools read this database, but not suggest changes to it"))
             }
-            (Some(id), Some(_)) => Ok(id),
-            // The same answer whether it exists or not.
-            _ => Err(problem(format!(
-                "no database called “{}” is shared with AI tools; list_connections shows the ones that are",
-                line(name, 80)
-            ))),
+            Some(_) => Ok(key_for(saved, inner.as_deref())),
+            None => Err(not_shared(name)),
         }
     }
 
@@ -779,7 +906,15 @@ impl App {
         if let Some(slot) = self.ai.open.lock().await.get(id).cloned() {
             return Ok(slot);
         }
-        let settings = async || self.saved.lock().await.iter().find(|s| s.id == id).map(|s| s.to.clone());
+        let (one, name) = split_id(id);
+        // Only what the server lists, so never its own databases with the
+        // passwords of its users, and no other spelling of one that is off.
+        if let Some(name) = name
+            && !self.ai_databases(one, SOON / 2, stop).await?.iter().any(|n| n == name)
+        {
+            return Err(not_shared(name));
+        }
+        let settings = async || self.saved.lock().await.iter().find(|s| s.id == one).map(|s| s.to.clone());
         let before = settings().await;
         // The window's own connection knows passwords that aren't remembered.
         let slot = self.open.lock().await.get(id).cloned();
@@ -808,6 +943,13 @@ impl App {
             *saved = all;
         }
         drop(saved);
+        if name.is_some() {
+            // Going through many databases shouldn't use up the server's connections.
+            open.retain(|other, slot| {
+                let (other, name) = split_id(other);
+                other != one || name.is_none() || slot.open.try_lock().is_err()
+            });
+        }
         Ok(open.entry(id.to_owned()).or_insert(slot).clone())
     }
 
@@ -942,7 +1084,8 @@ impl App {
         };
         self.ai.ring(false, None);
         let work = async {
-            if self.rules().await?.access.get(&id) != Some(&Level::Suggest) {
+            let saved = self.saved.lock().await.clone();
+            if self.rules().await?.level_of(&saved, &id) != Some(Level::Suggest) {
                 return Err(problem("AI tools may no longer change this database"));
             }
             let never = Notify::new();
@@ -963,6 +1106,16 @@ impl App {
         let saved = done.as_ref().ok().filter(|e| e.by.as_ref().is_some_and(|by| by.unasked)).map(summary);
         self.ai.ring(false, saved);
         done
+    }
+}
+
+fn type_of(to: &Value) -> &'static str {
+    match to["link"].as_str().and_then(|l| l.split(':').next()).unwrap_or_default() {
+        "mysql" => "MySQL",
+        "mariadb" => "MariaDB",
+        "sqlite" => "SQLite",
+        "mongodb" | "mongodb+srv" => "MongoDB",
+        _ => "PostgreSQL",
     }
 }
 

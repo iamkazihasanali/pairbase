@@ -1,5 +1,6 @@
 //! MySQL and MariaDB.
 
+mod alter;
 mod details;
 mod dump;
 mod map;
@@ -311,6 +312,28 @@ impl Mysql {
     pub async fn count(&mut self, look: &Look) -> Result<Count> {
         let mut session = self.start(false, 5).await?;
         let done = session.count(look).await;
+        self.end(session, done).await
+    }
+
+    pub async fn execute_change(&mut self, sql: &str) -> Result<u64> {
+        // A prepared statement cannot contain a batch. DDL can commit implicitly.
+        let mut session = self.start(true, 290).await?;
+        let done = async {
+            let conn = &mut session.conn;
+            let statement = conn.prep(sql).await?;
+            if statement.num_columns() != 0 {
+                return Err(Error::BadChange("remove RETURNING and run a separate SELECT".into()));
+            }
+            let uncertain = |e| match e {
+                mysql_async::Error::Io(e) => Error::Unclear(e.to_string()),
+                e => Error::from(e),
+            };
+            conn.exec_drop(&statement, ()).await.map_err(uncertain)?;
+            let count = conn.affected_rows();
+            conn.query_drop("COMMIT").await.map_err(uncertain)?;
+            Ok(count)
+        }
+        .await;
         self.end(session, done).await
     }
 

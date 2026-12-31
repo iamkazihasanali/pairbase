@@ -140,7 +140,7 @@ impl ServerHandler for Relay {
 
 fn all() -> Vec<Tool> {
     let text = |about: &str| json!({ "type": "string", "description": about });
-    let connection = text("The name of the database, from list_connections.");
+    let connection = text("The name of the database, exactly as list_connections gives it.");
     let schema = text("PostgreSQL only. Leave it out for public, and for other kinds of databases.");
     let table = text("The table or collection.");
     let conditions = json!({

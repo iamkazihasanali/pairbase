@@ -12,6 +12,7 @@ workspace = true
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service"] }
 pairbase-core = { path = "../pairbase-core" }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "macros"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tauri = { version = "2", features = [] }
@@ -25,6 +26,5 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
-rusqlite = { version = "0.44.0", features = ["bundled"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
