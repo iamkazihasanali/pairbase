@@ -7,10 +7,12 @@
 
 use std::{collections::BTreeSet, sync::OnceLock};
 
-use pairbase_core::{Action, By, Condition, Count, Filter, MAX_ROWS, Sort, Test};
+use pairbase_core::{Action, By, Condition, Count, Filter, MAX_ROWS, Map as Schema, MapTable, Sort, Test};
 use tokio::sync::watch;
 
 use super::*;
+
+mod design;
 
 /// Where the access and permissions are kept in the vault. Not in a file,
 /// because another program could write itself a permission there.
@@ -56,6 +58,10 @@ pub enum Ask {
     ListTables {
         connection: String,
     },
+    /// Every table with its columns, and how they link.
+    DescribeDatabase {
+        connection: String,
+    },
     DescribeTable {
         connection: String,
         #[serde(default)]
@@ -98,6 +104,12 @@ pub enum Ask {
         search: String,
     },
     SuggestChange(Box<Wish>),
+    /// New tables, or changes to how tables are built.
+    SuggestDesign {
+        connection: String,
+        changes: Vec<Step>,
+        why: String,
+    },
     CheckChange {
         change: Uuid,
     },
@@ -325,9 +337,19 @@ struct Rules {
     access: HashMap<String, Option<Level>>,
     #[serde(default)]
     allow: Vec<Grant>,
+    /// Connections where AI tools may also design tables. Counts for those of
+    /// its databases they may suggest changes to.
+    #[serde(default)]
+    design: BTreeSet<String>,
 }
 
 impl Rules {
+    /// Whether changes may be suggested to any database of a connection.
+    fn suggests(&self, id: &str) -> bool {
+        let single = self.access.iter().any(|(k, l)| split_id(k).0 == id && *l == Some(Level::Suggest));
+        single || self.every.get(id) == Some(&Level::Suggest)
+    }
+
     /// What AI tools may do with a database of this connection.
     fn level(&self, saved: &Saved, name: Option<&str>) -> Option<Level> {
         let start = start_of(&saved.to);
@@ -477,6 +499,7 @@ pub(super) struct Ai {
     /// Connections of their own, so that a slow request never holds up the window.
     open: Mutex<HashMap<String, Slot>>,
     suggestions: Lock<Vec<Suggestion>>,
+    designs: Lock<Vec<design::Design>>,
     /// Rows saved lately under each standing permission.
     used: Lock<HashMap<Uuid, Vec<(Instant, usize)>>>,
     /// When each AI tool was last heard of.
@@ -494,6 +517,7 @@ impl Default for Ai {
             rules: Mutex::default(),
             open: Mutex::default(),
             suggestions: Lock::default(),
+            designs: Lock::default(),
             used: Lock::default(),
             seen: Lock::default(),
             moved: watch::Sender::new(0),
@@ -529,6 +553,7 @@ impl Ai {
         for s in self.list().iter_mut().filter(|s| ends(&s.facts.connection) && s.asks()) {
             s.settle(Outcome::Rejected(why));
         }
+        self.reject_designs(|_, id| ends(id), why);
         self.ring(false, None);
     }
 
@@ -580,7 +605,8 @@ impl App {
     /// What waits for the person. Doesn't need the vault, so that the
     /// computer isn't asked for it before AI access is used.
     pub(super) fn ai_waiting(&self) -> Value {
-        self.ai.list().iter().filter(|s| s.asks()).map(Suggestion::shown).collect()
+        let rows: Vec<_> = self.ai.list().iter().filter(|s| s.asks()).map(Suggestion::shown).collect();
+        rows.into_iter().chain(self.ai.designs_waiting()).collect()
     }
 
     pub(super) async fn ai_rules(&self) -> Result<Value> {
@@ -591,7 +617,7 @@ impl App {
         let starts: HashMap<_, _> = saved.iter().map(|s| (&s.id, start_of(&s.to))).collect();
         Ok(json!({
             "every": rules.every, "access": rules.access, "starts": starts,
-            "allow": allow, "seen": seen, "trouble": trouble,
+            "allow": allow, "design": rules.design, "seen": seen, "trouble": trouble,
         }))
     }
 
@@ -631,6 +657,9 @@ impl App {
             };
             let allow = rules.allow.iter().filter(|g| kept(g)).cloned().collect();
             rules.allow = allow;
+            if !rules.suggests(one) {
+                rules.design.remove(one);
+            }
         })
         .await?;
         let rules = self.rules().await?;
@@ -646,6 +675,9 @@ impl App {
 
     /// One suggestion with its rows, or the first of them.
     pub(super) fn ai_look(&self, change: Uuid) -> Result<Value> {
+        if let Some(design) = self.ai.design_shown(change) {
+            return Ok(design);
+        }
         let list = self.ai.list();
         let found = list.iter().find(|s| s.id == change && s.asks());
         let found = found.ok_or_else(|| problem("this suggestion is no longer waiting"))?;
@@ -656,9 +688,11 @@ impl App {
     }
 
     pub(super) fn ai_reject(&self, change: Uuid) -> Value {
+        let why = "The person said no. Ask them what they want before trying again.";
         for s in self.ai.list().iter_mut().filter(|s| s.id == change && s.asks()) {
-            s.settle(Outcome::Rejected("The person said no. Ask them what they want before trying again."));
+            s.settle(Outcome::Rejected(why));
         }
+        self.ai.reject_designs(|id, _| id == change, why);
         self.ai.ring(false, None);
         Value::Null
     }
@@ -714,6 +748,7 @@ impl App {
     pub(super) async fn ai_forget(&self, id: &str) -> Result<()> {
         self.change_rules(|rules| {
             rules.forget(id);
+            rules.design.remove(id);
             rules.allow.retain(|g| split_id(&g.connection).0 != id);
         })
         .await?;
@@ -782,10 +817,19 @@ impl App {
                 let tables = self.ai_read(&connection, stop, async |db| db.tables().await).await?;
                 Ok(json!({ "tables": tables }))
             }
+            Ask::DescribeDatabase { connection } => {
+                as_schema(&self.ai_read(&connection, stop, async |db| db.map().await).await?, TEXT)
+            }
             Ask::DescribeTable { connection, schema, table } => {
                 let look = Look { schema, table, limit: 1, ..Default::default() };
-                let page = self.ai_read(&connection, stop, async move |db| db.browse(&look).await).await?;
-                Ok(json!({ "columns": page.fields, "cannot_be_changed_because": page.locked }))
+                let read = async move |db: &mut Database| {
+                    let page = db.browse(&look).await?;
+                    Ok((page, db.about(Some((look.schema.as_deref(), &look.table))).await?.indexes))
+                };
+                let (page, indexes) = self.ai_read(&connection, stop, read).await?;
+                Ok(
+                    json!({ "columns": page.fields, "indexes": indexes, "cannot_be_changed_because": page.locked }),
+                )
             }
             Ask::ReadRows {
                 connection,
@@ -822,6 +866,9 @@ impl App {
                 Ok(json!({ "rows": count.rows, "at_least": count.more }))
             }
             Ask::SuggestChange(wish) => self.ai_suggest(who, *wish, stop).await,
+            Ask::SuggestDesign { connection, changes, why } => {
+                self.ai_suggest_design(who, &connection, changes, &why, stop).await
+            }
             Ask::CheckChange { change } => self.ai_check(who, change, CHECK).await,
         }
     }
@@ -836,6 +883,7 @@ impl App {
             let mut add = |name: String, level: Level| {
                 shared.push(json!({
                     "connection": name, "type": type_of(&s.to), "may_suggest_changes": level == Level::Suggest,
+                    "may_suggest_designs": level == Level::Suggest && rules.design.contains(&s.id),
                 }));
             };
             if !s.all {
@@ -1048,7 +1096,9 @@ impl App {
         let end = Instant::now() + wait;
         loop {
             moved.borrow_and_update();
-            let (answer, open) = {
+            let (answer, open) = if let Some(found) = self.ai.design_answer(who, change) {
+                found
+            } else {
                 let list = self.ai.list();
                 let found = list.iter().find(|s| s.id == change && s.facts.who == who);
                 let found = found.ok_or_else(|| {
@@ -1124,6 +1174,60 @@ fn room(list: &[Suggestion]) -> Result<()> {
         return Ok(());
     }
     Err(problem("too many suggestions are waiting for the person already; wait until they have answered"))
+}
+
+/// The whole structure for an AI tool, with names instead of positions. If it
+/// is too much for one answer, only the columns that link tables stay.
+fn as_schema(map: &Schema, most: usize) -> Result<Value> {
+    let name = |t: &MapTable| match t.schema.as_deref() {
+        Some(schema) if !matches!(schema, "" | "public") => format!("{schema}.{}", t.name),
+        _ => t.name.clone(),
+    };
+    let mut linked = vec![BTreeSet::new(); map.tables.len()];
+    for link in &map.links {
+        linked[link.from].extend(&link.columns);
+        linked[link.to].extend(&link.theirs);
+    }
+    let links: Vec<_> = map
+        .links
+        .iter()
+        .map(|l| {
+            let mut link = json!({ "from": name(&map.tables[l.from]), "columns": l.columns,
+                                   "to": name(&map.tables[l.to]), "to_columns": l.theirs });
+            // What a design needs to remove it.
+            if let Some(name) = &l.name {
+                link["name"] = json!(name);
+            }
+            link
+        })
+        .collect();
+    for all in [true, false] {
+        let tables: Vec<_> = map
+            .tables
+            .iter()
+            .zip(&linked)
+            .map(|(t, linked)| {
+                let columns: Vec<_> = t
+                    .columns
+                    .iter()
+                    .filter(|c| all || c.key || linked.contains(&c.name))
+                    .map(|c| json!({ "name": c.name, "type": c.kind, "key": c.key }))
+                    .collect();
+                json!({ "schema": t.schema, "table": t.name, "view": t.view, "columns": columns })
+            })
+            .collect();
+        let mut answer = json!({ "tables": tables, "links": links });
+        if !all {
+            answer["note"] = json!(
+                "There are too many columns for one answer, so only keys and linked columns are here. \
+                 Use describe_table for the rest of a table."
+            );
+        }
+        if answer.to_string().len() <= most {
+            return Ok(answer);
+        }
+    }
+    Err(problem("this database is too large to describe at once; use list_tables and describe_table"))
 }
 
 /// Rows as an AI tool gets them, no more than it can take.

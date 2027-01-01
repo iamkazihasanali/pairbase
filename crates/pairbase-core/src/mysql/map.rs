@@ -50,7 +50,13 @@ impl Session {
             };
             let name = Some((from, word(&r[1])));
             if last != name {
-                map.links.push(MapLink { from, to, columns: vec![], theirs: vec![] });
+                map.links.push(MapLink {
+                    name: Some(word(&r[1])),
+                    from,
+                    to,
+                    columns: vec![],
+                    theirs: vec![],
+                });
                 last = name;
             }
             if let Some(link) = map.links.last_mut() {

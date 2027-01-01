@@ -97,8 +97,9 @@ impl Session {
             for r in self.all(sql, vec![table.into()]).await? {
                 let from = (word(&r[0]), word(&r[1]), word(&r[2]));
                 if last.as_ref() != Some(&from) {
-                    let (schema, table, _) = from.clone();
-                    about.links.push(Link { incoming, schema, table, columns: vec![], theirs: vec![] });
+                    let (schema, table, name) = from.clone();
+                    let name = Some(name);
+                    about.links.push(Link { name, incoming, schema, table, columns: vec![], theirs: vec![] });
                     last = Some(from);
                 }
                 if let Some(link) = about.links.last_mut() {

@@ -1,16 +1,25 @@
-//! Changing how a table is built: its name, columns and indexes.
+//! Making tables and links, and changing how a table is built.
 //!
 //! This can't be undone the way changed rows can. So it always happens in two
 //! steps: first the exact SQL is worked out and shown, and then only that runs.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
 /// One change to a table.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "do")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "do", deny_unknown_fields)]
 pub enum Alter {
+    /// Makes the table. There must not be one with its name yet.
+    CreateTable {
+        columns: Vec<NewColumn>,
+    },
+    /// A foreign key from columns that are already there.
+    AddLink {
+        columns: Vec<String>,
+        to: LinkTo,
+    },
     RenameTable {
         to: String,
     },
@@ -23,6 +32,8 @@ pub enum Alter {
         /// As SQL, like `0` or `'new'`.
         #[serde(default)]
         default: Option<String>,
+        #[serde(default)]
+        to: Option<LinkTo>,
     },
     /// What isn't given stays as it is.
     ChangeColumn {
@@ -49,26 +60,191 @@ pub enum Alter {
     DropIndex {
         name: String,
     },
+    DropLink {
+        name: String,
+    },
+}
+
+/// One change of several, and the table it is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    #[serde(default)]
+    pub schema: Option<String>,
+    pub table: String,
+    pub change: Alter,
+}
+
+/// Whether an earlier step makes the table of step `i`, so it isn't there yet.
+pub(crate) fn made_before(steps: &[Step], i: usize) -> bool {
+    let (schema, table) = (&steps[i].schema, &steps[i].table);
+    steps[..i]
+        .iter()
+        .any(|s| matches!(s.change, Alter::CreateTable { .. }) && (&s.schema, &s.table) == (schema, table))
+}
+
+/// What became of several changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Built {
+    pub sql: Vec<String>,
+    /// How many of these ran. None did if nothing was approved.
+    pub done: usize,
+    /// Why the next one didn't. Only MySQL and MariaDB keep those before it.
+    pub why: Option<String>,
+}
+
+/// A column of a table that is being made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewColumn {
+    pub name: String,
+    /// The type, in the words of the database.
+    pub kind: String,
+    /// Part of the primary key.
+    #[serde(default)]
+    pub key: bool,
+    /// The database numbers new rows with it.
+    #[serde(default)]
+    pub counts: bool,
+    #[serde(default)]
+    pub required: bool,
+    /// As SQL, like `0` or `'new'`.
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default)]
+    pub to: Option<LinkTo>,
+}
+
+/// Where a foreign key points to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkTo {
+    /// Only for PostgreSQL. `public` if it is left out.
+    #[serde(default)]
+    pub schema: Option<String>,
+    pub table: String,
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub on_delete: OnDelete,
+}
+
+/// What happens to a row when the one it points to is deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnDelete {
+    /// The other row can't be deleted.
+    #[default]
+    Refuse,
+    /// This one is deleted too.
+    Delete,
+    /// It stays, and the link becomes empty.
+    Empty,
+}
+
+impl LinkTo {
+    fn check(&self, columns: usize) -> Result<()> {
+        named(&self.table, "the table it links to")?;
+        if columns == 0 || columns != self.columns.len() {
+            return Err(Error::BadChange("a link needs the same number of columns on both sides".into()));
+        }
+        self.columns.iter().try_for_each(|c| named(c, "the column it links to"))
+    }
+
+    /// `at` is the other table, already in quotes.
+    pub(crate) fn sql(&self, at: &str, quote: fn(&str) -> String) -> String {
+        let end = match self.on_delete {
+            OnDelete::Refuse => "",
+            OnDelete::Delete => " ON DELETE CASCADE",
+            OnDelete::Empty => " ON DELETE SET NULL",
+        };
+        format!("REFERENCES {at} ({}){end}", list(&self.columns, quote))
+    }
+}
+
+pub(crate) fn list(names: &[String], quote: fn(&str) -> String) -> String {
+    names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(", ")
+}
+
+/// The whole `CREATE TABLE`. `counts` is how the database says that it numbers
+/// a column, and `place` puts the name of a linked table in quotes.
+pub(crate) fn create_table(
+    at: &str,
+    columns: &[NewColumn],
+    counts: &str,
+    quote: fn(&str) -> String,
+    place: impl Fn(&LinkTo) -> String,
+) -> String {
+    let mut lines: Vec<_> = columns
+        .iter()
+        .map(|c| {
+            let kind = if c.counts { format!("{}{counts}", c.kind.trim()) } else { c.kind.clone() };
+            // SQLite would allow empty values in a key.
+            new_column(&quote(&c.name), &kind, c.required || c.key, c.default.as_deref())
+        })
+        .collect();
+    let key: Vec<_> = columns.iter().filter(|c| c.key).map(|c| c.name.clone()).collect();
+    if !key.is_empty() {
+        lines.push(format!("PRIMARY KEY ({})", list(&key, quote)));
+    }
+    // Not next to the column, because MySQL ignores it there.
+    lines.extend(columns.iter().filter_map(|c| {
+        c.to.as_ref().map(|to| format!("FOREIGN KEY ({}) {}", quote(&c.name), to.sql(&place(to), quote)))
+    }));
+    format!("CREATE TABLE {at} (\n  {}\n)", lines.join(",\n  "))
+}
+
+/// The primary key is an index too, but deleting it changes what a row is.
+pub(crate) fn is_key(table: &str) -> Error {
+    Error::Unsupported(table.to_owned(), "its primary key can't be deleted".into())
+}
+
+pub(crate) fn taken(table: &str) -> Error {
+    Error::BadChange(format!("there is already something called “{table}”"))
+}
+
+fn named(name: &str, what: &str) -> Result<()> {
+    match name.trim() {
+        "" => Err(Error::BadChange(format!("{what} has no name"))),
+        _ if name.contains('\0') => Err(Error::BadChange(format!("{what} has a name that can't be used"))),
+        _ => Ok(()),
+    }
 }
 
 impl Alter {
-    pub(crate) fn check(&self) -> Result<()> {
-        let named = |name: &str, what: &str| match name.trim() {
-            "" => Err(Error::BadChange(format!("{what} has no name"))),
-            _ if name.contains('\0') => {
-                Err(Error::BadChange(format!("{what} has a name that can't be used")))
-            }
-            _ => Ok(()),
-        };
+    pub(crate) fn check(&self, table: &str) -> Result<()> {
         let part = |text: &Option<String>| match text.as_deref().map(str::trim) {
             None | Some("") => Ok(()),
             Some(text) => one_part(text, "the default"),
         };
         match self {
             Self::RenameTable { to } => named(to, "the table"),
-            Self::AddColumn { name, kind, default, .. } => {
+            Self::CreateTable { columns } => {
+                named(table, "the table")?;
+                if columns.is_empty() {
+                    return Err(Error::BadChange("a table needs at least one column".into()));
+                }
+                for c in columns {
+                    named(&c.name, "a column")?;
+                    let about = |what: &str| format!("the {what} of “{}”", c.name);
+                    one_part(&c.kind, &about("type"))?;
+                    let default = c.default.as_deref().map(str::trim).filter(|d| !d.is_empty());
+                    default.map_or(Ok(()), |d| one_part(d, &about("default")))?;
+                    if c.counts && (!c.key || default.is_some()) {
+                        let why = "only a primary key without a default can be numbered automatically";
+                        return Err(Error::BadChange(why.into()));
+                    }
+                    c.to.as_ref().map_or(Ok(()), |to| to.check(1))?;
+                }
+                Ok(())
+            }
+            Self::AddLink { columns, to } => {
+                columns.iter().try_for_each(|c| named(c, "the column"))?;
+                to.check(columns.len())
+            }
+            Self::AddColumn { name, kind, default, to, .. } => {
                 named(name, "the column")?;
                 one_part(kind, "the type")?;
+                to.as_ref().map_or(Ok(()), |to| to.check(1))?;
                 part(default)
             }
             Self::ChangeColumn { column, name, kind, required, default } => {
@@ -89,6 +265,7 @@ impl Alter {
                 columns.iter().try_for_each(|c| named(c, "the column"))
             }
             Self::DropIndex { name } => named(name, "the index"),
+            Self::DropLink { name } => named(name, "the link"),
         }
     }
 }

@@ -32,14 +32,15 @@ fn introduces_itself_and_stops_with_the_ai_tool() {
     say(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let tools = hear()["result"]["tools"].as_array().unwrap().clone();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 7);
+    assert_eq!(names.len(), 9);
     assert!(
         !names.iter().any(|n| n.contains("approve") || n.contains("apply") || n.contains("undo")),
         "{names:?}"
     );
-    // Only the one that writes is marked as such, so AI tools can ask first.
+    // Only those that write are marked as such, so AI tools can ask first.
     for tool in &tools {
-        assert_eq!(tool["annotations"]["readOnlyHint"], tool["name"] != "suggest_change", "{tool}");
+        let writes = tool["name"].as_str().unwrap().starts_with("suggest_");
+        assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
     say(

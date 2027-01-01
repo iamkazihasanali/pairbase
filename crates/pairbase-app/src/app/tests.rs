@@ -548,3 +548,48 @@ async fn editor_reviews_before_writing_and_is_not_an_ai_command() {
     assert_eq!(ask(&app, change).await.unwrap()["affected"], 1);
     assert_eq!(ask(&app, read).await.unwrap()["page"]["rows"].as_array().unwrap().len(), 4);
 }
+
+/// What the window sends for a new table and a link, in a file of its own.
+#[tokio::test]
+async fn makes_a_table_only_after_its_sql_was_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path().join("data"), Memory::default()).unwrap();
+    let file = dir.path().join("shop.sqlite");
+    fs::File::create_new(&file).unwrap();
+    let to = json!({"link": format!("sqlite://{}", file.display()), "password": null, "place": "local"});
+    let id = ask(&app, json!({"do": "connect", "name": "Shop", "to": to, "keep": true})).await.unwrap()["id"]
+        .clone();
+    let tables =
+        async || ask(&app, json!({"do": "tables", "id": id})).await.unwrap().as_array().unwrap().len();
+    let mut request = json!({"do": "alter", "id": id, "table": {"schema": null, "name": "people"}, "change": {
+        "do": "create_table",
+        "columns": [{"name": "id", "kind": "INTEGER", "default": null, "required": false, "key": true, "to": null, "counts": true}]
+    }});
+    let sql = ask(&app, request.clone()).await.unwrap();
+    assert_eq!(tables().await, 0);
+    request["approved"] = json!(["CREATE TABLE other (a)"]);
+    assert!(ask(&app, request.clone()).await.is_err());
+    assert_eq!(tables().await, 0);
+    request["approved"] = sql;
+    ask(&app, request).await.unwrap();
+    let link = json!({"do": "add_column", "name": "boss", "kind": "INTEGER",
+                      "to": {"schema": null, "table": "people", "columns": ["id"], "on_delete": "empty"}});
+    let mut request =
+        json!({"do": "alter", "id": id, "table": {"schema": null, "name": "people"}, "change": link});
+    request["approved"] = ask(&app, request.clone()).await.unwrap();
+    ask(&app, request).await.unwrap();
+    let map = ask(&app, json!({"do": "map", "id": id})).await.unwrap();
+    assert_eq!((tables().await, map["links"].as_array().unwrap().len()), (1, 1));
+
+    // A design sends several changes at once, and runs the same way.
+    let pets = |name: &str| json!({"schema": null, "table": name, "change": {"do": "create_table", "columns": [{"name": "id", "kind": "INTEGER"}]}});
+    let mut request = json!({"do": "alter_all", "id": id, "steps": [pets("cats"), pets("dogs")]});
+    let plan = ask(&app, request.clone()).await.unwrap();
+    assert_eq!((tables().await, &plan["done"]), (1, &json!(0)));
+    request["approved"] = json!([plan["sql"][0]]);
+    assert!(ask(&app, request.clone()).await.is_err());
+    assert_eq!(tables().await, 1);
+    request["approved"] = plan["sql"].clone();
+    assert_eq!(ask(&app, request).await.unwrap()["done"], json!(2));
+    assert_eq!(tables().await, 3);
+}

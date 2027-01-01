@@ -2,6 +2,17 @@
 
 What is new in each version of Pairbase. The website shows this file at https://pairbase.onekazi.com/changelog/.
 
+## 0.4.0
+
+- Create tables in Pairbase, with their columns, primary key and links. Choose New table in the list, or right-click the diagram.
+- Edit the diagram: change tables, drag a column onto another table to link them, and apply everything together. New tables are created right away. Anything that changes or deletes what is already there shows its SQL first. These changes can't be undone.
+- Add and delete links between tables from Properties.
+- Save a diagram as a PNG or SVG, or copy it as Mermaid text for GitHub and Notion.
+- Right-click a table, a link or the empty space of the diagram for everything you can do there.
+- AI tools can read how a whole database is built at once, including its indexes, for example to explain it or draw it.
+- Let AI tools design tables, for each connection, in AI access. It is off at first. They can then create new tables, with links and indexes, without asking. Changes to existing tables open as a draft on the diagram, and you decide.
+- Deleting an index now checks that it belongs to the table you are on, and a primary key can't be deleted this way.
+
 ## 0.3.0
 
 - Change how a table is built from its new Properties tab: rename it, add, change and delete columns, and add and delete indexes. You see the exact SQL before it runs. These changes can't be undone.

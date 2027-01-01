@@ -49,7 +49,7 @@ impl Session<'_> {
                 let Some(to) = places.find(&r.get::<_, String>(1)?) else { continue };
                 let id: Option<i64> = Some(r.get(0)?);
                 if last != id {
-                    links.push(MapLink { from, to, columns: vec![], theirs: vec![] });
+                    links.push(MapLink { name: None, from, to, columns: vec![], theirs: vec![] });
                     last = id;
                 }
                 if let Some(link) = links.last_mut() {

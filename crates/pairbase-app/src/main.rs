@@ -12,6 +12,7 @@ mod tools;
 mod update;
 
 use std::{
+    io::Write,
     path::PathBuf,
     sync::{
         Arc,
@@ -167,6 +168,35 @@ async fn export(
     started(&app)?.export(&id, what, csv, &path).await.map(Some)
 }
 
+/// How a diagram can be saved.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Picture {
+    Png,
+    Svg,
+}
+
+/// Saves a diagram the page has drawn. Returns whether a place was chosen.
+#[tauri::command]
+async fn save_diagram(
+    window: tauri::Window,
+    name: String,
+    kind: Picture,
+    bytes: Vec<u8>,
+) -> Result<bool, Problem> {
+    let kind = match kind {
+        Picture::Png => "png",
+        Picture::Svg => "svg",
+    };
+    let name = name.replace(['/', '\\'], "-");
+    let dialog = window.dialog().file().set_parent(&window);
+    let dialog =
+        dialog.set_file_name(format!("{name} diagram.{kind}")).add_filter(kind.to_uppercase(), &[kind]);
+    let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(false) };
+    app::private(&path)?.write_all(&bytes)?;
+    Ok(true)
+}
+
 /// Lets the person choose a file and shows what adding its rows would do.
 #[tauri::command]
 async fn import(
@@ -271,6 +301,7 @@ fn main() {
             pick_file,
             sample_database,
             export,
+            save_diagram,
             import,
             dump,
             unsaved,

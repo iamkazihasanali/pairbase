@@ -62,7 +62,8 @@ pub(super) async fn read(tx: &Transaction<'_>, oid: u32, about: &mut About) -> R
                     ARRAY(SELECT a.attname::text FROM unnest(l.own) WITH ORDINALITY u(num, place)
                           JOIN pg_attribute a ON a.attrelid = $1 AND a.attnum = u.num ORDER BY u.place),
                     ARRAY(SELECT a.attname::text FROM unnest(l.theirs) WITH ORDINALITY u(num, place)
-                          JOIN pg_attribute a ON a.attrelid = l.other AND a.attnum = u.num ORDER BY u.place)
+                          JOIN pg_attribute a ON a.attrelid = l.other AND a.attnum = u.num ORDER BY u.place),
+                    l.conname::text
              FROM (SELECT false AS incoming, conname, confrelid AS other, conkey AS own, confkey AS theirs
                    FROM pg_constraint WHERE contype = 'f' AND conparentid = 0 AND conrelid = $1
                    UNION ALL
@@ -76,6 +77,7 @@ pub(super) async fn read(tx: &Transaction<'_>, oid: u32, about: &mut About) -> R
     about.links = links
         .iter()
         .map(|r| Link {
+            name: r.get(5),
             incoming: r.get(0),
             schema: r.get(1),
             table: r.get(2),

@@ -337,7 +337,8 @@ function gist(c,a){if(!c.all||!aiOwn(c).length){const v=c.all?a.every[c.id]||'':
 const access=(c,a)=>{const open=S.fanAt==c.id,[on,says]=gist(c,a);
  return `<div class="may"><button type="button" class="who" id="fan-${c.id}" data-a="fan" data-v="${c.id}" aria-expanded="${open}">${mark(kind(c))}<span><b>${esc(c.name)}</b><span class="hint">${kind(c)}, ${esc(place(c))}${c.all&&S.dbs[c.id]?`, ${plural(S.dbs[c.id].length,'database')}`:''}</span></span><span class="gist ${on?'on':''}">${says}${a.allow.some(g=>one(g.connection)==c.id)?`<small>${plural(a.allow.filter(g=>one(g.connection)==c.id).length,'automatic approval')}</small>`:''}</span>${open?I.up:I.down}</button>${open?levels(c,a):''}</div>`};
 const levels=(c,a)=>{const own=c.all&&aiOwn(c).length,now=own?null:c.all?a.every[c.id]||'':lvOf(c,c.id),free=freed(a,c.id,1);
- return `<div class="lvb">${c.all?`<div><div class="hh"><b id="la-${c.id}">All databases</b>${info('la-'+c.id,'All databases','Counts for every database on this server, also new ones.')}</div>${own?'<p class="hint">They differ, see below. Choosing here sets all of them the same.</p>':''}</div>`:''}<div class="lvs" role="radiogroup" ${c.all?`aria-labelledby="la-${c.id}"`:`aria-label="AI access to ${esc(c.name)}"`}>${LV.map(([v,l,p])=>{const id=`lv-${c.id}-${v}`;const some=v=='suggest'&&free,t=c.all?ALL[v]:p;return `<label class="${v?'':'off'}"><input type="radio" name="lv-${c.id}" id="${id}" data-c="level" data-i="${c.id}" ${c.all?'data-every="1"':''} value="${v}" ${v===now?'checked':''} aria-labelledby="${id}-l" aria-describedby="${id}-p"><span><b id="${id}-l">${l}</b><span class="hint" id="${id}-p" ${some?'':'hidden'}>${some?'Changes ask you first, except those allowed below.':t}</span></span>${some?'':info(id,l,t)}</label>`}).join('')}</div>${c.all?each(c,a):''}</div>`};
+ return `<div class="lvb">${c.all?`<div><div class="hh"><b id="la-${c.id}">All databases</b>${info('la-'+c.id,'All databases','Counts for every database on this server, also new ones.')}</div>${own?'<p class="hint">They differ, see below. Choosing here sets all of them the same.</p>':''}</div>`:''}<div class="lvs" role="radiogroup" ${c.all?`aria-labelledby="la-${c.id}"`:`aria-label="AI access to ${esc(c.name)}"`}>${LV.map(([v,l,p])=>{const id=`lv-${c.id}-${v}`;const some=v=='suggest'&&free,t=c.all?ALL[v]:p;return `<label class="${v?'':'off'}"><input type="radio" name="lv-${c.id}" id="${id}" data-c="level" data-i="${c.id}" ${c.all?'data-every="1"':''} value="${v}" ${v===now?'checked':''} aria-labelledby="${id}-l" aria-describedby="${id}-p"><span><b id="${id}-l">${l}</b><span class="hint" id="${id}-p" ${some?'':'hidden'}>${some?'Changes ask you first, except those allowed below.':t}</span></span>${some?'':info(id,l,t)}</label>`}).join('')}</div>${suggests(c,a)&&kind(c)!='MongoDB'?`<div><label class="optin"><input type="checkbox" id="ld-${c.id}" data-c="design" data-i="${c.id}" ${a.design.includes(c.id)?'checked':''} aria-describedby="ldp-${c.id}"> Let them design tables</label><p class="hint" id="ldp-${c.id}">They can create new tables without asking. Anything that changes or deletes what is already there opens on the diagram, and you decide.${c.all?' Counts for the databases where they may suggest changes.':''}</p></div>`:''}${c.all?each(c,a):''}</div>`};
+const suggests=(c,a)=>a.every[c.id]=='suggest'||Object.keys(a.access).some(k=>one(k)==c.id&&a.access[k]=='suggest');
 const ALL={'':'AI tools can’t see any of them.',look:'They can read all rows, but not change them.',suggest:'They can read all rows. Every change asks you first.'};
 // One line for each database
 function each(c,a){const x=S.fan[c.id]||{},l=aiDbs(c),known=S.dbs[c.id];
@@ -350,14 +351,16 @@ async function fanOut(id,click){const x=S.fan[id]={busy:true};if(S.view=='ai')dr
   await refresh();S.ai=await run({do:'ai_rules'})}catch(e){x.err=say(e)}x.busy=false;if(S.view=='ai')draw()}
 // Asks what is waiting. A new one pops up unless something else is being decided
 async function waiting(){try{S.wait=await run({do:'ai_waiting'})}catch{return}
+ // A draft whose tool no longer waits for it stays, as one's own
+ for(const Z of Object.values(DZ))if(Z.ai&&!Z.busy&&!S.wait.some(w=>w.id==Z.ai.id)){Z.ai=null;if(S.view=='map'){topBar();designFrom()}}
  const a=S.ask;if(a&&!a.busy&&!a.err&&!S.wait.some(w=>w.id==a.id)){a.gone=true;paintAsk()}
  else if(a&&$('askleft')){const n=S.wait.filter(w=>w.id!=a.id).length;$('askleft').textContent=n?n+' more waiting':''}
  if(!wide())side();if(S.view=='ai'||S.view=='home')draw();nextAsk()}
 const later2=new Set;
-function nextAsk(){const n=!S.ask&&S.wait.find(w=>!later2.has(w.id));if(n)openAsk(n.id)}
+function nextAsk(){const n=!S.ask&&S.wait.find(w=>!later2.has(w.id)&&DZ[w.connection]?.ai?.id!=w.id);if(n)openAsk(n.id)}
 async function openAsk(id){const a=S.ask={id,busy:true};
  try{Object.assign(a,await run({do:'ai_look',change:id}))}catch{if(S.ask==a)S.ask=null;S.wait=S.wait.filter(w=>w.id!=id);nextAsk();return}
- if(S.ask!=a)return;Object.assign(a,{busy:false,lasts:'once',early:true,on:a.list.length==a.count?new Set(a.list.keys()):null});
+ if(S.ask!=a)return;Object.assign(a,{busy:false,lasts:'once',early:true,on:a.list?.length==a.count?new Set(a.list.keys()):null});
  paintAsk();if(!$('ask').open)$('ask').showModal();$('askh').focus();
  // Someone may be typing or clicking just as this appears
  setTimeout(()=>{a.early=false;if(S.ask==a)paintAsk()},900)}
@@ -373,7 +376,7 @@ function risks(a){const c=conn(a.connection),l=[],t=esc(a.table),n=a.on?a.on.siz
 function lasting(a){if(!a.up_to)return `<p class="hint">A change to a whole table always asks, so this counts only once.</p>`;if(some(a))return `<p class="hint">You left rows out, so this counts only once.</p>`;
  const what=`${esc(a.who)} may ${allows(a,a.up_to)} in ${esc(called(a.connection))}`;
  return `<div class="lasts"><span id="lasts-l">Approve</span>${pick('lasts',[['once','This time'],['today','For today'],['always','Always']],a.lasts)}</div><p class="hint">${a.lasts=='once'?'The next change asks again.':`${a.lasts=='today'?`Until midnight, ${what}`:what+' from now on,'} without asking. More than that still asks.`}</p>`}
-function paintAsk(){const a=S.ask,d=$('ask');if(!a)return;const f=d.contains(document.activeElement)&&document.activeElement.id,o=d.querySelector('.tall'),at=o&&[o.scrollTop,o.scrollLeft],b=d.querySelector('.sb')?.scrollTop;
+function paintAsk(){const a=S.ask,d=$('ask');if(!a)return;if(a.design)return paintDesign(a);const f=d.contains(document.activeElement)&&document.activeElement.id,o=d.querySelector('.tall'),at=o&&[o.scrollTop,o.scrollLeft],b=d.querySelector('.sb')?.scrollTop;
  const n=a.on?a.on.size:a.count,over=a.err||a.gone,left=S.wait.filter(w=>w.id!=a.id).length,verb=({insert:'Add',delete:'Delete'})[a.action]||'Change';
  d.innerHTML=`<div class="st"><h2 id="askh" tabindex="-1">${esc(a.who)} wants to ${wants(a.action,a.count,a.table)}</h2><p>${esc(called(a.connection))}${a.schema!='public'?', '+esc(a.schema):''}.${over?'':' Nothing has changed yet.'}</p></div>
  <div class="sb">${over?`<div class="note bad" role="alert"><p><b>${a.err?esc(a.err):'This is no longer waiting. Nothing was changed.'}</b></p></div>`:''}<blockquote><span>Its reason</span>${esc(a.why)}</blockquote>
@@ -385,7 +388,7 @@ function endAsk(){S.ask=null;$('ask').close();waiting()}
 // The rows on screen may be the ones that were changed
 const reread=e=>{if(S.view=='changes')loadHist().then(()=>S.view=='changes'&&draw());else if(S.view=='data'&&S.db?.page&&e.via==S.db.id&&S.db.t?.name==e.table&&!document.querySelector('td.ed')&&!S.db.sel.size)load()};
 const loadAi=async()=>{const [r,t]=await Promise.all([run({do:'ai_rules'}),run({do:'ai_tools'})]);S.ai=r;S.tools=t};
-const waits=()=>`<ul class="log">${S.wait.map(w=>`<li><div><b>${esc(w.who)} wants to ${wants(w.action,w.count,w.table)}</b><p>${esc(conn(w.connection)?.name||'')}. ${esc(w.why)}</p></div><button class="go" id="w${w.id}" data-a="askopen" data-v="${w.id}">Review</button></li>`).join('')}</ul>`;
+const waits=()=>`<ul class="log">${S.wait.map(w=>`<li><div><b>${esc(w.who)} wants to ${w.design?`change how ${esc(called(w.connection))} is built`:wants(w.action,w.count,w.table)}</b><p>${esc(conn(w.connection)?.name||'')}. ${esc(w.why)}</p></div><button class="go" id="w${w.id}" data-a="askopen" data-v="${w.id}">Review</button></li>`).join('')}</ul>`;
 const types=()=>`<ul class="tiles types">${TYPES.map(t=>`<li><button id="ty-${t}" data-a="pick" data-v="${t}">${mark(t)}<b>${t}</b><span>${t=='SQLite'?'A file':'A server'}</span></button></li>`).join('')}</ul>`;
 const DBS='PostgreSQL, MySQL, MariaDB, SQLite or MongoDB';
 // All that most people need: the URL, and what it doesn't say
@@ -401,7 +404,7 @@ const opened=id=>{const k=one(id);if(P.recent?.[0]!=k){P.recent=[k,...(P.recent|
 const environment=id=>labels[P.env?.[one(id)]]||'';
 function connectionCard(c){
  const id=c.id,pinned=P.pins?.includes(id),active=one(S.db?.id)==id;
- const status=active?(S.db.err?'Last request failed':S.db.tables||S.dbs[id]?'Open':'Selected'):'';
+ const status=active&&S.db.err?'Last request failed':'';
  const n=Object.entries(DR).reduce((sum,[k,rows])=>sum+(k.startsWith(id+'|')||k.startsWith(id+'/')?Object.keys(rows).length:0),0);
  return `<li><button class="launch" id="d${id}" data-a="conn" data-v="${id}">
  ${mark(kind(c))}<b title="${esc(c.name)}">${esc(c.name)}</b>
@@ -460,9 +463,10 @@ data(){const d=S.db,p=d.page,no=d.t&&p;
  if(!no)return tabs2()+(err||loader(d.doing||`Loading ${d.t.name}`,1));
  return tabs2()+err+(d.fopen?`<div class="flt">${d.conds.map((c,i)=>{const f=field(c.f)||p.fields[0];return `<div><select id="cf${i}" data-c="cf" data-i="${i}" aria-label="Column">${p.fields.map(x=>`<option value="${esc(x.name)}" ${x.name==c.f?'selected':''}>${esc(x.name)}</option>`).join('')}</select><select id="co${i}" data-c="co" data-i="${i}" aria-label="Condition">${tests(f).map(([k,l])=>`<option value="${k}" ${k==c.op?'selected':''}>${l}</option>`).join('')}</select>${/empty$/.test(c.op)?'':f.choices.length&&c.op!='contains'?`<select id="cv${i}" data-c="cv" data-i="${i}" aria-label="Value"><option value="">Choose</option>${f.choices.map(o=>`<option value="${esc(o)}" ${o==c.v?'selected':''}>${esc(o)}</option>`).join('')}</select>`:`<input type="text" id="cv${i}" data-c="cv" data-i="${i}" value="${esc(c.v)}" placeholder="Value" aria-label="Value" autocomplete="off" spellcheck="false">`}<button class="quiet" data-a="cx" data-v="${i}" aria-label="Remove this filter">${I.x}</button></div>`}).join('')}<div><button class="quiet" id="cadd" data-a="cadd">${I.plus}Add a filter</button>${d.conds.length>1?`<select id="any" data-c="any" aria-label="How filters combine"><option value="">All must match</option><option value="1" ${d.any?'selected':''}>Any may match</option></select>`:''}${d.conds.length?'<button class="quiet" id="cclr" data-a="cclr">Clear</button>':''}</div></div>`:'')+
  (p.rows.length||p.fields.length?grid():`<div class="none">${nothing()}.</div>`)+`<div class="stat" id="stat">${stat()}</div><div id="bars">${bars()}</div>`},
-map(){return '<div id="bigmap"></div>'},
+map(){return '<div id="zfrom"></div><div id="bigmap"></div>'},
 sql(){const d=S.db,q=S.sql[d.id]??={text:''},p=q.page;
  const result=q.err?`<div class="note bad" role="alert"><p>${esc(q.err)}</p></div>`:
+  q.reviewing?'<div class="sqlblank">Waiting for confirmation</div>':
   q.busy?`<div class="sqlblank" role="status"><i class="spin"></i>${q.writing?'Applying change…':'Running query…'}</div>`:
   q.receipt?`<div class="note" role="status">${I.tick}<p>${esc(q.receipt)} · ${q.ms} ms</p></div>`:
   p?(p.rows.length?sqlGrid(p):'<div class="none">No rows.</div>')+`<div class="stat"><span>${p.more?'First ':''}${plural(p.rows.length,'row')}</span><span>${q.ms} ms</span><span class="sp"></span><button id="sqcp" data-a="copysql">Copy</button><button id="sqcsv" data-a="exportsql" data-v="csv">Save as CSV</button><button id="sqjs" data-a="exportsql" data-v="json">Save as JSON</button></div>`:
@@ -470,7 +474,7 @@ sql(){const d=S.db,q=S.sql[d.id]??={text:''},p=q.page;
  return (d.t?tabs2():'')+`<div class="sqlb">
  <div class="sqltools"><span>${I.term}SQL editor</span>${suggestions()}</div>
  <textarea id="sqlt" data-q spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="SQL query" aria-autocomplete="list" aria-controls="sug" placeholder="SELECT * FROM …" ${q.busy?'readonly':''}>${esc('\n'+q.text)}</textarea>
- <div class="sqltools"><button class="go" id="ok" data-a="runsql" ${q.busy?'disabled':''}>${q.busy?'Running':'Run'} ${key(MOD+'↵')}</button>${q.busy&&!q.writing?'<button id="halt" data-a="haltsql">Stop</button>':''}
+ <div class="sqltools"><button class="go" id="ok" data-a="runsql" ${q.busy?'disabled':''}>${q.reviewing?'Review':q.busy?'Running':'Run'} ${key(MOD+'↵')}</button>${q.busy&&!q.writing&&!q.reviewing?'<button id="halt" data-a="haltsql">Stop</button>':''}
  <span class="sqlhint">Changes require confirmation ${info('sqlmode','SQL execution','Run one statement at a time. SQL changes are saved directly and cannot be undone in Pairbase. Ctrl+Space shows suggestions.')}</span></div></div>
  <h2 class="resulttitle">Results</h2>${result}`},
 review(){const r=S.rev,n=r.on.size,a=r.c.action;
@@ -481,11 +485,11 @@ entry(){const e=S.ent,can=e.state!='undone';
  return headd(can?`Undo this change to ${plural(e.count,'row')}?`:did(e),can?`${did(e)}, ${esc(ofDb(e))}, ${when(e.at).replace(/^T/,'t')}.`:`${esc(ofDb(e))}, ${when(e.at).replace(/^T/,'t')}. This was undone.`,can?'Undoing puts everything back. If someone has edited these rows since, nothing happens.':'')+(e.err?`<div class="note bad" role="alert"><p><b>${esc(e.err)}</b></p></div>`:/ing$/.test(e.state)?`<div class="note"><p><b>${UNSURE}</b></p></div>`:'')+(e.also_changed.length?`<div class="note"><p>The database also changed ${esc(e.also_changed.join(', '))} by itself. That may not go back exactly.</p></div>`:'')+(e.by?`<div class="note"><p><b>${esc(e.by.who)} suggested this</b> and ${e.by.unasked?'a permission you gave allowed it':'you approved it'}. Its reason: ${esc(e.by.why)}</p></div>`:'')+rowsTable(e.rows,e.action,null,1)+
  `<div class="act row">${can?`<button class="go" id="ok" data-a="undo" ${e.busy?'disabled':''}>${e.busy?'Undoing':'Undo'} ${key(MOD+'↵')}</button>`:''}<button id="no" data-a="${S.back}">Back</button><button class="quiet danger" id="wipe" data-a="wipe" data-v="${e.id}" ${e.busy?'disabled':''}>Delete record</button></div>`}};
 V.ai=()=>{const a=S.ai;if(!a)return `<div class="note bad" role="alert"><p><b>${esc(S.aiErr)}</b></p><button id="aiagain" data-a="ai">Try again</button></div>`;const on=Object.values(a.access).some(Boolean)||Object.keys(a.every).length;
- return '<p class="hint accessintro">Choose which databases AI tools can read. Changes require your approval unless you’ve set an automatic approval below.</p>'+(a.trouble?`<div class="note bad" role="alert"><p><b>${esc(a.trouble)}</b></p></div>`:'')+
+ return '<p class="hint accessintro">Choose which databases AI tools can read. Changes require your approval, unless you’ve set an automatic approval below or let them design tables. Then they can create new ones without asking.</p>'+(a.trouble?`<div class="note bad" role="alert"><p><b>${esc(a.trouble)}</b></p></div>`:'')+
  (S.wait.length?`<section class="sec"><h2>Waiting for you</h2>${waits()}</section>`:'')+
  `<section class="sec">${tipped('h2','aiwhat','Choose what AI can access','Nothing is shared until you choose it here. You can change it at any time.','big')}${S.list.length?`<div class="mays">${S.list.map(c=>access(c,a)).join('')}</div><div class="note warn">${I.eyes}<p><b>Rows an AI tool reads may be sent to the company behind it.</b></p>${info('airows','what is sent','The passwords you connect with are never sent.')}</div>`:'<p class="hint">Connect a database first.</p>'}</section>
  <section class="sec"><h2>AI tools</h2><ul class="log">${S.tools.map(t=>`<li><div><div class="hh"><b>${t.name}</b>${t.connected?a.seen[t.name]?'':info('ti-'+t.id,t.name,`Restart ${t.name} if it doesn’t see Pairbase yet.`):t.found?info('ti-'+t.id,t.name,`Connect adds Pairbase to ${t.file}.`):''}</div>${t.connected?a.seen[t.name]?`<p>Last used ${when(a.seen[t.name]).replace(/^T/,'t')}</p>`:'':t.found?'':'<p>Not found on this computer</p>'}</div><div class="row"><button class="quiet" id="th-${t.id}" data-a="byhand" data-v="${t.id}" aria-expanded="${S.hand==t.id}">By hand</button>${t.connected?`<span class="yes">${I.tick}Connected</span>`:`<button id="tc-${t.id}" data-a="join" data-v="${t.id}" ${t.found&&S.joining!=t.id?'':'disabled'}>Connect</button>`}</div>${S.hand==t.id?`<div class="term"><div>Add this to ${esc(t.file)}<button class="quiet" id="tcopy" data-a="copyhand" data-v="${t.id}">Copy</button></div><pre>${esc(t.text)}</pre></div>`:''}</li>`).join('')}</ul>${on||!S.tools.some(t=>t.connected)?'':'<p class="hint">Connected tools see nothing until you share a database above.</p>'}</section>
- <section class="sec">${tipped('h2','allowed','Automatic approvals',a.allow.length?'Tools say their own name, so another program on this computer could use it. Changes to a whole table always ask.':'When you approve a change for today or always, it shows up here.')}${a.allow.length?`<ul class="log">${a.allow.map(g=>`<li><div><b>${esc(g.who)} may ${allows(g,g.rows)}</b><p>${esc(called(g.connection))}, <b>${g.until?'until '+esc(new Date(g.until*1000).toLocaleString()):'until revoked'}</b></p></div><button id="rv${g.id}" data-a="revoke" data-v="${g.id}">Revoke approval</button></li>`).join('')}</ul>`:'<p class="hint">Nothing. Every change asks you first.</p>'}</section>`};
+ <section class="sec">${tipped('h2','allowed','Automatic approvals',a.allow.length?'Tools say their own name, so another program on this computer could use it. Changes to a whole table always ask.':'When you approve a change for today or always, it shows up here.')}${a.allow.length?`<ul class="log">${a.allow.map(g=>`<li><div><b>${esc(g.who)} may ${allows(g,g.rows)}</b><p>${esc(called(g.connection))}, <b>${g.until?'until '+esc(new Date(g.until*1000).toLocaleString()):'until revoked'}</b></p></div><button id="rv${g.id}" data-a="revoke" data-v="${g.id}">Revoke approval</button></li>`).join('')}</ul>`:'<p class="hint">Nothing. Every change to rows asks you first.</p>'}</section>`};
 const onProps=()=>S.view=='data'&&!!S.db?.t&&S.db.tab=='props';
 const tabs2=()=>{
  const at=S.view=='sql'?'sql':onProps()?'props':'table',tabs=[['table','Data'],['props','Properties']];
@@ -493,13 +497,13 @@ const tabs2=()=>{
  return `<div class="tabline"><div class="tabs2 ttabs" role="tablist" aria-label="${esc(S.db.t.name)}">${tabs.map(([k,l])=>`<button role="tab" id="t-${k}" data-a="ttab" data-v="${k}" aria-selected="${k==at}" tabindex="${k==at?0:-1}">${l}</button>`).join('')}</div></div>`
 };
 const tableBar=()=>{const d=S.db,p=d.page,c=conn(d.id),m=isMongo(d.id),n=p?p.fields.length-shown().length:0,rows=p&&!onProps();
- if(S.view=='map'){const x=mapOf(),l=x?.m,views=l?l.tables.filter(t=>t.view).length:0;return `<div class="hd tb"><h1>Diagram</h1><span class="where">${esc(called(d.id))}${l?`, ${plural(l.tables.length-views,'table')}${views?`, ${plural(views,'view')}`:''}, ${plural(l.links.length,'link')}`:''}</span>${l?`<input type="text" id="mq" value="${esc(x.q||'')}" placeholder="Find a table" aria-label="Find a table in the diagram" autocomplete="off" spellcheck="false">`:''}</div>`}
- if(S.view=='sql')return `<div class="hd tb"><h1>${d.t?esc(d.t.name):'SQL query'}</h1><span class="where">${environment(d.id)?environment(d.id)+' · ':''}${esc(called(d.id))}</span>${d.t?`<button class="quiet backtable" data-a="ttab" data-v="table">${I.back}Back to table</button>`:''}</div>`;
+ if(S.view=='map'){const x=mapOf(),l=nowMap(x),Z=drafted(d.id),views=l?l.tables.filter(t=>t.view).length:0;return `<div class="hd tb"><h1>Diagram</h1><span class="where">${esc(called(d.id))}${l?`, ${plural(l.tables.length-views,'table')}${views?`, ${plural(views,'view')}`:''}, ${plural(l.links.length,'link')}`:''}</span>${l?`<input type="text" id="mq" value="${esc(x.q||'')}" placeholder="Find a table" aria-label="Find a table in the diagram" autocomplete="off" spellcheck="false">${designBar(x,Z)}${l.tables.length&&!Z.on?`<div class="popw"><button id="mx" data-a="pop" data-v="picture" aria-expanded="${d.pop=='picture'}">Export</button>${d.pop=='picture'?`<div class="pop"><button data-a="savemap" data-v="png" id="mxp">Save as PNG</button><button data-a="savemap" data-v="svg" id="mxs">Save as SVG</button><button data-a="copymap" id="mxm">Copy as Mermaid</button></div>`:''}</div>`:''}`:''}</div>`}
+ if(S.view=='sql')return `<div class="hd tb"><h1>${d.t?esc(d.t.name):'SQL query'}</h1><span class="where">${environment(d.id)?environment(d.id)+' · ':''}${esc(called(d.id))}</span></div>`;
  return `<div class="hd tb"><h1 title="${esc(d.t?.name||'')}">${esc(d.t?.name||(!d.none&&dbAt(d.id))||c.name)}</h1><span class="where">${environment(d.id)?`<b class="env">${environment(d.id)} · </b>`:""}${d.t?esc(called(d.id)+(d.t.schema&&d.t.schema!='public'?', '+d.t.schema:'')):d.none?kind(c):esc(c.name)}</span>${rows?info('tb','this table',p.locked?'You can look, but not change anything here. '+why(p.locked):'Double-click a value to change it, or right-click for more. Nothing is saved until you have reviewed it. With the keyboard: arrows move, Enter changes, Space opens the row, Shift+Space chooses it, Shift+F10 opens the menu.'):''}${rows?`<input type="text" id="q" value="${esc(d.q)}" placeholder="Search rows…" aria-label="Search rows in ${esc(d.t.name)}" autocomplete="off" spellcheck="false"><button id="fb" data-a="fopen" class="${d.fopen?'on':''}" aria-expanded="${!!d.fopen}">Filter${d.conds.length?' '+d.conds.length:''}</button><div class="popw"><button id="cb" data-a="pop" data-v="cols" aria-expanded="${d.pop=='cols'}" class="${n?'on':''}">Columns</button>${d.pop=='cols'?`<div class="pop">${p.fields.map((f,i)=>`<label><input type="checkbox" id="h${i}" data-c="col" data-v="${esc(f.name)}" ${hidden().includes(f.name)?'':'checked'}>${esc(f.name)}</label>`).join('')}${n?'<hr><button data-a="allcols" id="ac">Show all</button>':''}</div>`:''}</div>${canPick()&&!d.docs?`<button id="pk" data-a="ticks" class="${P.ticks?'on':''}" aria-pressed="${!!P.ticks}" title="${P.ticks?'Hide the boxes for choosing rows':'Choose rows to copy or delete'}">Select</button>`:''}${p.locked?'':`<button id="add" data-a="add">Add</button>`}<div class="popw"><button id="mb" data-a="pop" data-v="more" aria-expanded="${d.pop=='more'}">More</button>${d.pop=='more'?`<div class="pop"><button data-a="again" id="rf">Refresh</button><button data-a="export" data-v="csv" id="ec">Save as CSV</button><button data-a="export" data-v="json" id="ej">Save as JSON</button>${m?`<button data-a="docs" id="dc">${d.docs?'Show as a table':'Show as documents'}</button>`:''}<hr><button data-a="settings" id="cs">Connection settings</button></div>`:''}</div>`:''}</div>`};
 // Stands in for a list that is on its way
 const bones=()=>'<div class="tbls bones"><span role="status" aria-label="Loading"><i></i><i></i><i></i></span><button id="halt" class="slow" data-a="halt">Cancel</button></div>';
 const tables=()=>{const d=S.db;if(!d.tables)return S.view=='data'&&!d.err?bones():'';const q=d.tq.toLowerCase(),l=d.tables.filter(t=>(t.schema+'.'+t.name).toLowerCase().includes(q));
- return `<div class="tbls">${d.tables.length>12?`<input type="text" id="tq" value="${esc(d.tq)}" placeholder="Find a table" aria-label="Find a table" autocomplete="off" spellcheck="false">`:''}${l.map(t=>`<button data-a="table" data-v="${d.tables.indexOf(t)}" title="${esc(t.name)}" ${S.view=='data'&&d.t==t?'aria-current="page"':''}>${t.view?I.eyes:I.table}<span>${t.schema&&t.schema!='public'?esc(t.schema)+'.':''}${esc(t.name)}</span>${S.view=='data'&&d.t==t&&!d.page&&!d.err?'<i class="spin" aria-hidden="true"></i>':t.about!=null?`<small>${brief(t.about)}</small>`:''}</button>`).join('')||`<p>${d.tables.length?'No match':'No tables'}</p>`}${isMongo(d.id)?'':`<button id="nsql" data-a="sql" ${S.view=='sql'?'aria-current="page"':''}>${I.term}<span>SQL query</span></button><button id="nmap" data-a="map" ${S.view=='map'?'aria-current="page"':''}>${I.map}<span>Diagram</span>${S.view=='map'&&mapOf()?.job?'<i class="spin" role="status" aria-label="Reading the tables"></i>':''}</button>`}</div>`};
+ return `<div class="tbls">${d.tables.length>12?`<input type="text" id="tq" value="${esc(d.tq)}" placeholder="Find a table" aria-label="Find a table" autocomplete="off" spellcheck="false">`:''}${l.map(t=>`<button data-a="table" data-v="${d.tables.indexOf(t)}" title="${esc(t.name)}" ${S.view=='data'&&d.t==t?'aria-current="page"':''}>${t.view?I.eyes:I.table}<span>${t.schema&&t.schema!='public'?esc(t.schema)+'.':''}${esc(t.name)}</span>${S.view=='data'&&d.t==t&&!d.page&&!d.err?'<i class="spin" aria-hidden="true"></i>':t.about!=null?`<small>${brief(t.about)}</small>`:''}</button>`).join('')||`<p>${d.tables.length?'No match':'No tables'}</p>`}${isMongo(d.id)?'':`<button id="nsql" data-a="sql" ${S.view=='sql'?'aria-current="page"':''}>${I.term}<span>SQL query</span></button><button id="nmap" data-a="map" ${S.view=='map'?'aria-current="page"':''}>${I.map}<span>Diagram</span>${S.view=='map'&&mapOf()?.job?'<i class="spin" role="status" aria-label="Reading the tables"></i>':''}</button>${d.tables?`<button id="ntab" data-a="newtable">${I.plus}<span>New table</span></button>`:''}`}</div>`};
 // If the server won't list its databases, the one in the URL can still be opened
 // In front of whatever holds tables: minus while they show, plus while they don't
 const sign=on=>on?I.opened:I.closed;
@@ -593,7 +597,7 @@ const A={
   S.con.type=t;if(t=='SQLite')S.con.mode='local';stale();go('add');$(t=='SQLite'?'file-b':'show')?.focus()},
  settings(b){leave();SEC={};S.from=S.view;S.con=form(conn(b?.dataset.v||S.db.id));go('add')},
  async forget(){const c=conn(S.con.id);if(!await sheet(top2(`Remove ${esc(c.name)}?`,'Pairbase forgets this connection and its passwords. Your database isn’t touched. Changes made here can’t be undone until you connect it again.')+foot('Remove')))return;
-  try{await run({do:'forget',id:c.id})}catch(e){toast(esc(say(e)));return}for(const k in DR)if(k.startsWith(c.id))delete DR[k];
+  try{await run({do:'forget',id:c.id})}catch(e){toast(esc(say(e)));return}for(const l of [DR,DZ])for(const k in l)if(k.startsWith(c.id))delete l[k];
   if(P.env)delete P.env[c.id];P.pins=P.pins?.filter(id=>id!=c.id);P.recent=P.recent?.filter(id=>id!=c.id);keepP();
   delete S.dbs[c.id];if(one(S.db?.id)==c.id)S.db=null;await refresh();A.home()},
  conn(b){const d=S.db,id=b.dataset.v;if(b.closest('#side')&&/^(data|sql|map)$/.test(S.view)&&one(d.id)==id&&!d.err&&(d.none?S.dbs[id]:d.tables))return;openConn(id)},
@@ -603,7 +607,7 @@ const A={
  async ai(){leave();try{await loadAi()}catch(e){S.ai=null;S.aiErr=say(e)}go('ai');if(S.ai&&S.fanAt===undefined&&S.list[0])S.fanAt=S.list[0].id;if(S.ai){draw();fanList()}},
  fan(b){const id=b.dataset.v;S.fanAt=S.fanAt==id?null:id;draw();$('fan-'+id)?.scrollIntoView({block:'nearest'});fanList(1)},
  fanagain(b){fanOut(b.dataset.v,1)},
- askopen(b){later2.delete(b.dataset.v);if(!S.ask)openAsk(b.dataset.v)},
+ askopen(b){const w=S.wait.find(w=>w.id==b.dataset.v);if(w?.design&&DZ[w.connection]?.ai?.id==w.id)return openDesign(w);later2.delete(b.dataset.v);if(!S.ask)openAsk(b.dataset.v)},
  asklater(){if(S.ask?.busy)return;if(S.ask)later2.add(S.ask.id);endAsk()},
  async askno(){const a=S.ask;if(!a||a.busy)return;a.busy=true;try{await run({do:'ai_reject',change:a.id})}catch{}endAsk();toast(`Rejected. ${esc(a.who)} is told.`)},
  async askok(){const a=S.ask;if(!a||a.busy||a.early||a.gone||a.err)return;const part=some(a),l=part||!a.up_to?'once':a.lasts;a.busy=true;paintAsk();
@@ -646,13 +650,23 @@ const A={
  async export(b){const d=S.db,csv=b.dataset.v=='csv';d.pop=null;draw();try{const r=await invoke('export',{id:d.id,what:{look:{look:look(),fields:shown().map(([f])=>f.name)}},csv});if(r)toast(`${plural(r.rows,'row')} saved.${r.more?' That is the limit for one file; use a filter to get the rest.':''}`)}catch(e){toast(esc(say(e)))}},
  follow(b){const p=S.db.page,f=p.fields[b.dataset.f],c=p.rows[b.dataset.r].cells[b.dataset.f],t=S.db.tables.find(x=>x.name==f.points_to.table&&(x.schema||'')==(f.points_to.schema||''));if(t)openTable(t,[{field:f.points_to.field,is:{equal:c.text}}]);else toast('You can’t read that table.')},
  row(b){openRow(+b.dataset.v)},add(){addRow()},
- querytable(){const q=S.sql[S.db.id]??={text:''};
-  if(!q.busy&&(!q.text.trim()||q.text==q.generated)&&q.text!=starter()){q.generated=q.text=starter();q.page=q.err=q.receipt=null}A.sql()},
+ querytable(){A.sql(true)},
  insertquery(b){const e=$('sqlt'),q=S.sql[S.db.id],text=starter(b.dataset.v=='count'),i=e.selectionEnd;
   if(!e.value.trim()||e.value==q.generated)e.value=q.generated=text;
   else e.setRangeText((i?'\n':'')+text+(i<e.value.length?'\n':''),i,i,'end');
   q.text=e.value;e.focus()},
- sql(){if(S.view=='data'&&S.db.t&&!onProps())keepPlace();leave();go('sql');$('sqlt').focus()},
+ sql(fromTable){
+  const d=S.db,key=JSON.stringify([d.t?.schema,d.t?.name]),q=S.sql[d.id]??={text:'',drafts:new Map()};
+  // Preserve SQL text per table without keeping every result set in memory.
+  if(q.table!==key){
+   if(q.busy){toast('Wait for the current query to finish.');return}
+   if(q.table!=null)q.drafts.set(q.table,{text:q.text,generated:q.generated});
+   Object.assign(q,{table:key,page:null,err:null,receipt:null,text:'',generated:null},q.drafts.get(key))
+  }
+  if(fromTable===true&&d.t&&!q.text.trim())q.generated=q.text=starter();
+  if(S.view=='data'&&d.t&&!onProps())keepPlace();
+  leave();go('sql');$('sqlt').focus()
+ },
  async runsql(){
   const d=S.db,id=d.id,q=S.sql[id],sql=q.text;
   if(!sql.trim()||q.busy)return;
@@ -670,12 +684,13 @@ const A={
    const danger=env=='Production'||verb=='DROP'||verb=='TRUNCATE';
    const warning=schema?'This can change the database structure or remove data.':'This can change multiple rows.';
    const confirm=danger?`<label for="confirmverb">Type <b>${verb}</b> to confirm</label><input type="text" id="confirmverb" required pattern="${verb}" autocomplete="off" spellcheck="false">`:'';
+   q.reviewing=true;draw();
    const ok=await sheet(top2(`Run ${verb}?`,esc([env,called(id),place(conn(id))].filter(Boolean).join(' · ')))+
     `<div class="sb"><div class="note bad"><p>${warning} <b>Pairbase can’t undo this SQL.</b></p></div>
     <pre class="reviewcode" tabindex="0">${esc(sql)}</pre>${confirm}</div>
     <div class="sf"><button type="button" class="quiet" data-a="shut" autofocus>Cancel</button><button class="go" id="confirmchange">Run ${verb}</button></div>`);
    if(!ok||!here()||q.text!==sql||(danger&&ok.confirmverb!==verb))return;
-   q.writing=true;draw();start=performance.now();
+   q.reviewing=false;q.writing=true;draw();start=performance.now();
    const saved=await call({do:'editor',id,sql,confirmed:true,job});
    q.receipt=schema?`${verb} completed`:`${verb} completed · ${plural(saved.affected,'row')} affected`;
    if(S.db===d){
@@ -686,7 +701,7 @@ const A={
     if(S.view=='data'&&d.t)load(1)
    }
   }catch(e){q.err=e?.kind=='stopped'?'Stopped.':say(e)}
-  finally{q.ms=Math.round(performance.now()-start);q.busy=q.writing=false;q.job=null;if(here())draw()}
+  finally{q.ms=Math.round(performance.now()-start);q.busy=q.writing=q.reviewing=false;q.job=null;if(here())draw()}
  },
  async copysql(){const p=S.sql[S.db.id].page,l=p.rows.map(r=>r.cells.map(c=>(c.text??'').replace(/[\t\r\n]+/g,' ')).join('\t'));try{await navigator.clipboard.writeText([p.fields.map(f=>f.name).join('\t'),...l].join('\n'));toast(`${plural(l.length,'row')} copied.${p.rows.some(r=>r.cells.some(c=>c.cut))?' Long values were shortened.':''}`)}catch{toast('Copying isn’t allowed here.')}},
  async exportsql(b){const id=S.db.id;try{const r=await invoke('export',{id,what:{sql:S.sql[id].ran},csv:b.dataset.v=='csv'});if(r)toast(`${plural(r.rows,'row')} saved.${r.more?' That is the limit for one file.':''}`)}catch(e){toast(esc(say(e)))}},
@@ -706,7 +721,7 @@ const known=()=>{const c=S.con,l=$('lnk');if(!c.easy||c.found)return true;l.setC
 const stale=()=>{const c=S.con;if(c.busy)leave();Object.assign(c,{st:null,busy:null,res:null,err:null,fp:null,trust:null})};
 // Command menu: every place and action, filtered as you type
 let pos=0;
-const ITEMS=()=>[...(S.db?.tables||[]).map(t=>[t.view?I.eyes:I.table,'Open '+(t.schema&&t.schema!='public'?t.schema+'.':'')+t.name,()=>openTable(t)]),...(S.db?.tables&&!isMongo(S.db.id)?[[I.term,'SQL query',()=>A.sql()],[I.map,'Diagram',()=>A.map()]]:[]),[I.grid,'Dashboard',()=>A.home()],[I.changes,'Changes',()=>A.changes()],[I.ai,'AI access',()=>A.ai()],...S.list.flatMap(c=>[[mark(kind(c)),'Open '+c.name,()=>openConn(c.id)],...(c.all&&S.dbs[c.id]||[]).map(n=>[I.db,`Open ${c.name} / ${n}`,()=>openDb(dbId(c,n))])]),...(S.db?[[I.gear,'Connection settings',()=>A.settings()]]:[]),[I.plus,'New connection',()=>A.another()],[I.sun,`${light()?'Dark':'Light'} theme`,()=>A.theme()]];
+const ITEMS=()=>[...(S.db?.tables||[]).map(t=>[t.view?I.eyes:I.table,'Open '+(t.schema&&t.schema!='public'?t.schema+'.':'')+t.name,()=>openTable(t)]),...(S.db?.tables&&!isMongo(S.db.id)?[[I.term,'SQL query',()=>A.sql()],[I.map,'Diagram',()=>A.map()],[I.plus,'New table',()=>A.newtable()]]:[]),[I.grid,'Dashboard',()=>A.home()],[I.changes,'Changes',()=>A.changes()],[I.ai,'AI access',()=>A.ai()],...S.list.flatMap(c=>[[mark(kind(c)),'Open '+c.name,()=>openConn(c.id)],...(c.all&&S.dbs[c.id]||[]).map(n=>[I.db,`Open ${c.name} / ${n}`,()=>openDb(dbId(c,n))])]),...(S.db?[[I.gear,'Connection settings',()=>A.settings()]]:[]),[I.plus,'New connection',()=>A.another()],[I.sun,`${light()?'Dark':'Light'} theme`,()=>A.theme()]];
 function hits(){const q=$('cq').value.toLowerCase(),l=ITEMS().map((x,i)=>[...x,i]).filter(x=>x[1].toLowerCase().includes(q)).slice(0,60);pos=Math.max(0,Math.min(pos,l.length-1));
  $('hits').innerHTML=l.map((x,i)=>`<button tabindex="-1" data-a="hit" data-v="${x[3]}" aria-selected="${i==pos}">${x[0]}${esc(x[1])}</button>`).join('')||'<p>Nothing matches</p>';$('hits').children[pos]?.scrollIntoView({block:'nearest'})}
 $('cq').addEventListener('input',()=>{pos=0;hits()});
@@ -741,7 +756,7 @@ const M={
  props(t){if(sameTable(S.db.t,t)&&S.view=='data'){A.ttab({dataset:{v:'props'}});return}choose(t);S.db.tab='props';load(1)}};
 // What can be done with a row of the list. `null` draws a line
 const choices=(kindOf,v)=>{const id=kindOf=='table'?S.db.id:v,m=isMongo(id);
- if(kindOf=='table'){const t=S.db.tables[v],w=!t.view;return[['Open',()=>openTable(t)],...(m?[]:[['SQL query',()=>{if(!sameTable(S.db.t,t))choose(t);A.querytable()}]]),['Refresh',()=>M.refresh(id,t)],['Copy name',()=>M.copy(t.name)],null,...(w?[[m?'Import from JSON…':'Import from CSV or JSON…',()=>M.import(id,t)]]:[]),['Export as CSV…',()=>M.save(id,t,true)],['Export as JSON…',()=>M.save(id,t,false)],...(m?[]:[['Dump as SQL…',()=>M.dump(id,t)]]),null,['Properties',()=>M.props(t)],...(w?[null,['Truncate…',()=>M.truncate(t),1]]:[])]}
+ if(kindOf=='table'){const t=S.db.tables[v],w=!t.view;return[['Open',()=>openTable(t)],...(m?[]:[['SQL query',()=>{if(S.sql[id]?.busy){toast('Wait for the current query to finish.');return}if(!sameTable(S.db.t,t))choose(t);A.querytable()}]]),['Refresh',()=>M.refresh(id,t)],['Copy name',()=>M.copy(t.name)],null,...(w?[[m?'Import from JSON…':'Import from CSV or JSON…',()=>M.import(id,t)]]:[]),['Export as CSV…',()=>M.save(id,t,true)],['Export as JSON…',()=>M.save(id,t,false)],...(m?[]:[['Dump as SQL…',()=>M.dump(id,t)]]),null,['Properties',()=>M.props(t)],...(w?[null,['Truncate…',()=>M.truncate(t),1]]:[])]}
  const c=conn(id),srv=kindOf=='conn',all=srv&&c.all;
  return[['Open',()=>all?openConn(id):openDb(id)],...(all?S.dbs[id]:!srv||S.db?.id==id)?[['Refresh',()=>all?M.lists(id):M.refresh(id)]]:[],['Copy name',()=>M.copy(srv?c.name:dbAt(id))],...(all?[]:[null,...(m?[]:[['SQL query',async()=>{if(S.db?.id!=id||!S.db.tables)await openDb(id);if(S.db?.id==id&&S.db.tables)A.sql()}],['Diagram',()=>M.map(id)],['Dump as SQL…',()=>M.dump(id)]]),['Properties',()=>M.about(id)]]),...(srv?[null,['Connection settings',()=>A.settings({dataset:{v:id}})]]:[])]};
 // The same for the rows on screen: those of a table, or a query's result
@@ -776,6 +791,24 @@ const tickRow=ri=>{if(!P.ticks)A.ticks();$('x'+ri)?.click()};
 const colChoices=fi=>{const d=S.db,f=gridPage().fields[fi],by=down=>()=>{d.sort=[{field:f.name,down}];load(1)},copy=[['Copy column name',()=>put(f.name,'Copied.')],['Copy column values',()=>copyCol(fi)]];
  if(inSql())return safely(copy);
  return safely([...copy,...(f.ordered?[null,['Sort ascending',by(false)],['Sort descending',by(true)]]:[]),...(shown().length>1?[null,['Hide column',()=>{P.hide[tkey()]=[...hidden(),f.name];keepP();draw()}]]:[])])};
+// On the diagram: for a table, a link, or the space around them
+const mapChoices=(what,i)=>{const d=S.db,x=mapOf(),Z=drafted(x.id),m=nowMap(x),free=!Z.busy;
+ const safe=l=>l.map(a=>a&&[a[0],()=>S.db==d&&S.view=='map'&&mapOf()==x&&nowMap(x)==m?a[1]():toast('The diagram has changed since. Try again.'),a[2]]);
+ const inDb=i=>{const t=m.tables[i],was=Z.on&&Z.tables[t.key]?.was||t;return t.mark=='New'?-1:d.tables.findIndex(o=>sameTable(o,was))};
+ if(what=='table'){const t=m.tables[i],n=inDb(i),e=Z.on&&(Z.tables[t.key]||design.indexed(Z,t.key)&&{was:true}),edit=add=>()=>editing(x,Z,m=>designTable(m.tables[i].key,add));
+  const own=t.view||!free?[]:[['Edit table…',edit()],['Add column…',edit(true)],...(e?[[e.was?'Undo edits':'Remove from design',()=>undoTable(x,Z,t.key),1]]:[])];
+  return safe([...own,...(n<0?[]:[...(own.length?[null]:[]),...choices('table',n)])])}
+ if(what=='link'){const l=m.links[i],open=[...new Set([l.from,l.to])].filter(i=>inDb(i)>=0).map(i=>['Open '+esc(shownAs(m.tables[i])),()=>openTable(d.tables[inDb(i)])]);
+  // While it isn't being edited, the diagram shows the database, where links may still be that the draft removes
+  const same=q=>q==l||!m.draft&&!q.made&&q.from==l.from&&q.to==l.to&&q.cids.join()==l.columns.map(c=>'o:'+c).join();
+  const on=f=>()=>editing(x,Z,m=>{const at=m.links.findIndex(same);return at<0?toast('Your changes already remove this link.'):f(m,at)}),form=on((m,at)=>A.zlink({dataset:{v:at}}));
+  const own=!free?[]:!l.made&&lite()?[['Remove link…',form]]:[...(l.made?[['Change link…',form]]:[]),['Remove link',on((m,at)=>{if(unlink(Z,m,m.links[at]))redesign(x)}),1]];
+  return safe([...own,...(own.length&&open.length?[null]:[]),...open])}
+ const steps=designSteps(x,Z),n=steps.length,some=m.tables.length,D=DIA.big;
+ return safe([...(free?[['New table…',()=>A.newtable()],[Z.on?'Stop editing':'Edit diagram',()=>A.zon()]]:[]),
+  ...(free&&Z.on&&(n||Z.ai)?[null,...(n?[[!Z.ai&&design.onlyNew(steps)?'Create the new tables':`Review ${plural(n,'change')}…`,()=>A.zapply()]]:[]),['Discard changes…',()=>A.zdrop(),1]]:[]),
+  ...(some?[...(free?[null]:[]),['Fit to window',()=>D.fit()],['Zoom in',()=>D.zoom(1.25)],['Zoom out',()=>D.zoom(.8)]]:[]),
+  ...(some&&!Z.on?[null,['Save as PNG…',()=>A.savemap({dataset:{v:'png'}})],['Save as SVG…',()=>A.savemap({dataset:{v:'svg'}})],['Copy as Mermaid',()=>A.copymap()]]:[]),null,['Refresh',()=>A.remap()]])};
 {const x=$('ctx'),sel='[data-a=table],[data-a=db],[data-a=conn]';let acts=[],from=null;
  // `from` finds what the menu is about, also after the screen was drawn again
  const row=()=>from?.();
@@ -791,6 +824,13 @@ const colChoices=fi=>{const d=S.db,f=gridPage().fields[fi],by=down=>()=>{d.sort=
  const cellOf=t=>/^(data|sql)$/.test(S.view)&&!t.closest('td.ed')&&(t.closest('td[data-f],th[data-h]')||t.closest('td.tk0')?.parentElement.querySelector('td[data-f]'));
  const inGrid=(c,px,py)=>{const h=c.dataset.h,ri=+c.dataset.r,fi=+(h??c.dataset.f);h?pop(colChoices(fi),c.textContent,()=>document.querySelector(`th[data-h="${h}"]`),px,py):pop(cellChoices(ri,fi),`Row ${ri+1}`,()=>at(ri,fi),px,py)};
  const under=c=>{const r=c.getBoundingClientRect();inGrid(c,r.left+16,r.bottom)};
+ // The diagram of the whole database
+ const onMap=t=>S.view=='map'&&mapOf()?.m&&t.closest('#bigmap');
+ const inMenu=(t,px,py)=>{const b=t.closest('.bx'),l=!b&&t.closest('.ln'),m=nowMap(mapOf());b?pop(mapChoices('table',+b.dataset.i),esc(shownAs(m.tables[b.dataset.i])),()=>$('big-'+b.dataset.i),px,py):l?pop(mapChoices('link',+l.dataset.v),'Link',()=>document.querySelector(`#bigmap .ln[data-v="${l.dataset.v}"]`),px,py):pop(mapChoices(),'Diagram',()=>document.querySelector('#bigmap svg'),px,py)};
+ const mid=t=>{const r=(t.closest('.bx,.ln')||t.closest('#bigmap')).getBoundingClientRect();inMenu(t,r.left+r.width/2,r.top+r.height/2)};
+ $('main').addEventListener('contextmenu',e=>{if(!onMap(e.target))return;e.preventDefault();e.clientX||e.clientY?inMenu(e.target,e.clientX,e.clientY):mid(e.target)});
+ $('main').addEventListener('keydown',e=>{if((e.key=='ContextMenu'||e.shiftKey&&e.key=='F10')&&onMap(e.target)){e.preventDefault();e.stopPropagation();mid(e.target);x.querySelector('button').focus()}});
+ document.addEventListener('wheel',e=>{if(!x.contains(e.target))shut()},{capture:true,passive:true});
  // Focusing a cell at the edge would scroll the table, which closes the menu
  $('main').addEventListener('mousedown',e=>{if((e.button==2||e.ctrlKey)&&cellOf(e.target))e.preventDefault()});
  $('main').addEventListener('contextmenu',e=>{const c=cellOf(e.target);if(!c)return;e.preventDefault();e.clientX||e.clientY?inGrid(c,e.clientX,e.clientY):under(c)});
@@ -821,25 +861,45 @@ function boxOf(m,i,most,w=BOX){const c=m.tables[i].columns,must=x=>x.key||m.used
 function layNear(m,i){const links=m.links.filter(l=>l.from==i||l.to==i),near=[...new Set([...links.filter(l=>l.to==i).map(l=>l.from),...links.map(l=>l.to)])].filter(x=>x!=i),me={...boxOf(m,i,12,150),main:true},rest=near.map(n=>boxOf(m,n,4,150));
  let y=0;for(const b of rest){b.x=194;b.y=y;y+=b.h+16}me.y=Math.max(0,(y-16-me.h)/2);return{boxes:[me,...rest],links}}
 // Linked tables in columns outwards from the one with the most links, group by group, and then the others
-function layAll(m){const B=m.tables.map((_,i)=>boxOf(m,i,8)),adj=B.map(()=>new Set);for(const l of m.links)if(l.from!=l.to){adj[l.from].add(l.to);adj[l.to].add(l.from)}
+function layAll(m,most=8,wide1=BOX){const B=m.tables.map((_,i)=>boxOf(m,i,most,wide1)),adj=B.map(()=>new Set);for(const l of m.links)if(l.from!=l.to){adj[l.from].add(l.to);adj[l.to].add(l.from)}
  const seen=new Set,parts=[],alone=[],area=B.reduce((a,b)=>a+(b.w+70)*(b.h+24),0),tall=Math.max(600,Math.sqrt(area)*.8);
  for(const r of [...B.keys()].sort((a,b)=>adj[b].size-adj[a].size)){if(seen.has(r))continue;if(!adj[r].size){alone.push(r);continue}
   const all=[],cols=[];seen.add(r);for(let now=[r];now.length;){let col=[],h=0;for(const i of now){if(h&&h+B[i].h>tall){cols.push({col,h});col=[];h=0}col.push(i);h+=B[i].h+24}cols.push({col,h});all.push(...now);
    const next=[];for(const a of now)for(const b of adj[a])if(!seen.has(b)){seen.add(b);next.push(b)}now=next}
-  const h=Math.max(...cols.map(c=>c.h))-24;cols.forEach((c,x)=>{let y=(h+24-c.h)/2;for(const i of c.col){B[i].x=x*(BOX+90);B[i].y=y;y+=B[i].h+24}});parts.push({all,h,w:cols.length*(BOX+90)-90})}
+  const h=Math.max(...cols.map(c=>c.h))-24;cols.forEach((c,x)=>{let y=(h+24-c.h)/2;for(const i of c.col){B[i].x=x*(wide1+90);B[i].y=y;y+=B[i].h+24}});parts.push({all,h,w:cols.length*(wide1+90)-90})}
  const wide=Math.max(900,Math.sqrt(area)*1.5,...parts.map(p=>p.w));let x=0,y=0,row=0;
  for(const p of parts.sort((a,b)=>b.h-a.h)){if(x&&x+p.w>wide){x=0;y+=row+60;row=0}for(const i of p.all){B[i].x+=x;B[i].y+=y}x+=p.w+90;row=Math.max(row,p.h)}
- if(alone.length){const n=Math.max(1,Math.min(alone.length,Math.floor((wide+24)/(BOX+24)))),at=Array(n).fill(parts.length?y+row+60:0);for(const i of alone){const c=at.indexOf(Math.min(...at));B[i].x=c*(BOX+24);B[i].y=at[c];at[c]+=B[i].h+24}}
+ if(alone.length){const n=Math.max(1,Math.min(alone.length,Math.floor((wide+24)/(wide1+24)))),at=Array(n).fill(parts.length?y+row+60:0);for(const i of alone){const c=at.indexOf(Math.min(...at));B[i].x=c*(wide1+24);B[i].y=at[c];at[c]+=B[i].h+24}}
  return{boxes:B,links:m.links}}
 function drawing(m,{boxes,links},slot){const P=new Map(boxes.map(b=>[b.i,b])),yOf=(b,c)=>{const n=b.show.findIndex(x=>x.name==c);return b.y+(n<0?TOP/2:TOP+LINE*n+LINE/2)};
  const line=l=>{const a=P.get(l.from),b=P.get(l.to),y1=yOf(a,l.columns[0]),y2=yOf(b,l.theirs[0]),s1=a.x>=b.x+b.w?-1:1,s2=b.x>=a.x+a.w?-1:1,x1=s1>0?a.x+a.w:a.x,x2=s2>0?b.x+b.w:b.x,e=x2+s2*7,k=Math.max(30,Math.min(90,Math.abs(x2-x1)/2));
-  return `<g class="ln" data-f="${l.from}" data-t="${l.to}"><title>${esc(`${shownAs(m.tables[l.from])} (${l.columns.join(', ')}) points to ${shownAs(m.tables[l.to])} (${l.theirs.join(', ')})`)}</title><path d="M${x1} ${y1}C${x1+s1*k} ${y1} ${e+s2*k} ${y2} ${e} ${y2}"/><path class="tip2" d="M${x2} ${y2}l${s2*8} -4v8z"/></g>`};
- const box=b=>{const t=m.tables[b.i],n=shownAs(t),row=(c,y)=>`<text x="12" y="${y}" class="${c.key?'k':m.used[b.i].has(c.name)?'l':''}">${esc(fits(c.name,b.w<BOX?b.w-24:104,'12px Inter'))}</text>${b.w<BOX?'':`<text x="${b.w-10}" y="${y}" class="ty">${esc(fits(c.kind,58,'11px "Geist Mono"'))}</text>`}`;
-  return `<g id="${slot}-${b.i}" class="bx${b.main?' main':''}" data-i="${b.i}" transform="translate(${b.x} ${b.y})" ${b.main?'':`data-a="maptable" tabindex="0" role="button" aria-label="Open ${esc(n)}"`}><title>${esc(n)}</title><rect width="${b.w}" height="${b.h}" rx="8"/>${b.show.length||b.more?`<path d="M0 ${TOP-2}H${b.w}"/>`:''}<text x="12" y="19" class="nm">${esc(fits(n,b.w-24,'600 13px Inter'))}</text>${b.show.map((c,j)=>row(c,TOP+LINE*j+14)).join('')}${b.more?`<text x="12" y="${TOP+LINE*b.show.length+14}" class="ty mo">${b.more} more</text>`:''}</g>`};
- return `<svg role="group" aria-label="Diagram" tabindex="0"><g>${links.map(line).join('')}${boxes.map(box).join('')}</g></svg><div class="zoom"><button type="button" data-z="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-z="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-z="fit">Fit</button></div>`}
+  const d=`M${x1} ${y1}C${x1+s1*k} ${y1} ${e+s2*k} ${y2} ${e} ${y2}`,about=esc(`${shownAs(m.tables[l.from])} (${l.columns.join(', ')}) points to ${shownAs(m.tables[l.to])} (${l.theirs.join(', ')})`);
+  return `<g class="ln${l.made?' made':''}" data-f="${l.from}" data-t="${l.to}" data-v="${m.links.indexOf(l)}" ${m.draft?`data-a="zlink" tabindex="0" role="button" aria-label="Edit link: ${about}"`:''}>${slot=='big'?`<path class="grab" d="${d}"/>`:''}<title>${about}</title><path d="${d}"/><path class="tip2" d="M${x2} ${y2}l${s2*8} -4v8z"/></g>`};
+ const box=b=>{const t=m.tables[b.i],n=shownAs(t),ty=b.w>BOX?130:58,row=(c,y)=>`<text x="12" y="${y}" class="${c.key?'k':m.used[b.i].has(c.name)?'l':''}${c.mark?' made':''}">${esc(fits(c.name,b.w<BOX?b.w-24:b.w-28-ty,'12px Inter'))}</text>${b.w<BOX?'':`<text x="${b.w-10}" y="${y}" class="ty">${esc(fits(c.kind,ty,'11px "Geist Mono"'))}</text>`}${m.draft&&!t.view?`<circle class="hold" cx="${b.w}" cy="${y-4}" r="4"/>`:''}`;
+  return `<g id="${slot}-${b.i}" class="bx${b.main?' main':''}${t.mark?' made':''}" data-i="${b.i}" transform="translate(${b.x} ${b.y})" ${b.main?'':`data-a="${m.draft?'zopen':'maptable'}" tabindex="0" role="button" aria-label="${m.draft?'Edit':'Open'} ${esc(n)}"`}><title>${esc(n)}</title><rect width="${b.w}" height="${b.h}" rx="8"/>${b.show.length||b.more?`<path d="M0 ${TOP-2}H${b.w}"/>`:''}<text x="12" y="19" class="nm">${esc(fits(n,b.w-(t.mark?70:24),'600 13px Inter'))}</text>${t.mark?`<text x="${b.w-10}" y="19" class="ty made">${t.mark}</text>`:''}${b.show.map((c,j)=>row(c,TOP+LINE*j+14)).join('')}${b.more?`<text x="12" y="${TOP+LINE*b.show.length+14}" class="ty mo">${b.more} more</text>`:''}</g>`};
+ return `<svg role="group" aria-label="Diagram" tabindex="0"><g>${links.map(line).join('')}${boxes.map(box).join('')}</g></svg><div class="zoom">${slot=='big'?'<span class="hint">Right-click for more</span>':''}<button type="button" data-z="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-z="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-z="fit">Fit</button></div>`}
+// A diagram to save: every column, more room for names, and always on white. The picture is
+// painted from the same drawing, because an SVG shown as an image can't use the app's fonts
+const SANS='Inter,system-ui,sans-serif',CODE='"Geist Mono",ui-monospace,monospace',WRITE={'':['12px '+SANS,'#55585e'],nm:['600 13px '+SANS,'#17181a'],k:['600 12px '+SANS,'#17181a'],l:['12px '+SANS,'#17181a'],ty:['11px '+CODE,'#696c73'],'ty mo':['11px '+CODE,'#696c73']};
+function sheetOf(m){const pad=32,L=layAll(m,1/0,320),w=Math.ceil(Math.max(...L.boxes.map(b=>b.x+b.w)))+pad*2,h=Math.ceil(Math.max(...L.boxes.map(b=>b.y+b.h)))+pad*2,el=document.createElement('div');el.innerHTML=drawing(m,L,'out');
+ const svg=el.firstChild,g=svg.firstChild,style=document.createElementNS(svg.namespaceURI,'style'),back=document.createElementNS(svg.namespaceURI,'rect');
+ svg.removeAttribute('tabindex');svg.setAttribute('role','img');svg.setAttribute('width',w);svg.setAttribute('height',h);svg.setAttribute('viewBox',`0 0 ${w} ${h}`);g.setAttribute('transform',`translate(${pad} ${pad})`);
+ for(const b of g.querySelectorAll('.bx'))for(const a of ['id','data-a','data-i','tabindex','role','aria-label'])b.removeAttribute(a);
+ style.textContent=`.bx rect{fill:#fff;stroke:#c9cacd}.bx>path{stroke:#e4e4e6;fill:none}.ln path{fill:none;stroke:#85888f}.ln .tip2{fill:#85888f;stroke:none}`+Object.entries(WRITE).map(([c,[font,ink]])=>`.bx text${c&&'.'+c.replace(' ','.')}{font:${font};fill:${ink}}`).join('')+'.bx text.ty{text-anchor:end}.bx text.mo{text-anchor:start}';
+ back.setAttribute('width',w);back.setAttribute('height',h);back.setAttribute('fill','#fff');svg.prepend(style,back);return{svg,g,w,h,pad}}
+async function pngOf({g,w,h,pad}){await document.fonts.ready;
+ // Twice the size to stay sharp, unless that is more than a canvas can hold
+ const k=Math.min(2,16000/w,16000/h,Math.sqrt(1e8/(w*h))),cv=document.createElement('canvas');cv.width=Math.floor(w*k);cv.height=Math.floor(h*k);const c=cv.getContext('2d');c.scale(k,k);c.fillStyle='#fff';c.fillRect(0,0,w,h);c.translate(pad,pad);
+ const at=(e,a)=>+e.getAttribute(a),path=(e,ink,fill)=>{const p=new Path2D(e.getAttribute('d'));if(fill){c.fillStyle=ink;c.fill(p)}else{c.strokeStyle=ink;c.stroke(p)}};
+ for(const e of g.querySelectorAll('.ln path'))path(e,'#85888f',e.matches('.tip2'));
+ for(const b of g.querySelectorAll('.bx')){const[x,y]=b.getAttribute('transform').match(/-?[\d.]+(e-?\d+)?/g).map(Number);c.save();c.translate(x,y);
+  for(const e of b.children)if(e.tagName=='rect'){c.beginPath();c.roundRect(0,0,at(e,'width'),at(e,'height'),8);c.fillStyle='#fff';c.fill();c.strokeStyle='#c9cacd';c.stroke()}else if(e.tagName=='path')path(e,'#e4e4e6');
+   else if(e.tagName=='text'){const k=e.getAttribute('class')||'';[c.font,c.fillStyle]=WRITE[k];c.textAlign=k=='ty'?'right':'left';c.fillText(e.textContent,at(e,'x'),at(e,'y'))}
+  c.restore()}
+ const blob=await new Promise(r=>cv.toBlob(r,'image/png'));if(!blob)throw'This diagram is too large for a PNG. Save it as SVG instead.';return new Uint8Array(await blob.arrayBuffer())}
 // Puts a diagram in its place. The same one stays as it is, with where it was moved to
 const DIA={};
-function show2(host,slot,key,m,lay){let D=DIA[slot];if(D?.key!=key||D.m!=m){D?.eye.disconnect();D=DIA[slot]=newDia(slot,key,m,lay)}if(D.el.parentNode!=host){host.replaceChildren(D.el);if(D.auto)D.fit();else D.put()}return D}
+function show2(host,slot,key,m,lay){let D=DIA[slot];if(D?.key!=key||D.m!=m){const old=D;D?.eye.disconnect();D=DIA[slot]=newDia(slot,key,m,lay);if(old?.key==key&&old.m.draft&&m.draft&&!old.auto)Object.assign(D,{x:old.x,y:old.y,k:old.k,auto:false})}if(D.el.parentNode!=host){host.replaceChildren(D.el);if(D.auto)D.fit();else D.put()}return D}
 function newDia(slot,key,m,lay){const el=document.createElement('div'),L=lay(),X=Math.max(...L.boxes.map(b=>b.x+b.w),1),Y=Math.max(...L.boxes.map(b=>b.y+b.h),1),D={key,m,el,auto:true,x:0,y:0,k:1};el.className='dia';el.innerHTML=drawing(m,L,slot);
  const svg=el.firstChild,g=svg.firstChild,lines=[...g.querySelectorAll('.ln')],boxes=new Map([...g.querySelectorAll('.bx')].map(b=>[+b.dataset.i,b]));
  // Some of it always stays in sight
@@ -853,22 +913,161 @@ function newDia(slot,key,m,lay){const el=document.createElement('div'),L=lay(),X
  D.find=q=>{q=q.trim().toLowerCase();D.found=!!q;if(!q)return bring();const l=L.boxes.filter(b=>shownAs(m.tables[b.i]).toLowerCase().includes(q)).map(b=>b.i),n=i=>shownAs(m.tables[i]).toLowerCase();l.sort((a,b)=>(n(b)==q)-(n(a)==q)||n(b).startsWith(q)-n(a).startsWith(q));bring(new Set(l));if(l.length)D.see(l[0]);return l[0]};
  svg.addEventListener('wheel',e=>{e.preventDefault();const u=e.deltaMode?16:1;if(e.ctrlKey||e.metaKey){const r=svg.getBoundingClientRect();D.zoom(Math.exp(-Math.max(-60,Math.min(60,e.deltaY*u))/100),e.clientX-r.x,e.clientY-r.y)}else{D.x-=e.deltaX*u;D.y-=e.deltaY*u;D.auto=false;D.put()}},{passive:false});
  // A press that moves drags, and doesn't open a table
- const down=new Map;let moved=false,gap=0;const apart=()=>{const[a,b]=[...down.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
- svg.addEventListener('pointerdown',e=>{if(e.button)return;if(!down.size)moved=false;down.set(e.pointerId,{x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY});if(down.size==2){gap=apart();moved=true}});
- svg.addEventListener('pointermove',e=>{const p=down.get(e.pointerId);if(!p){return}if(!moved&&Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<5)return;moved=true;if(!svg.hasPointerCapture(e.pointerId))svg.setPointerCapture(e.pointerId);svg.classList.add('drag');
+ const down=new Map;let moved=false,gap=0,pull=null;
+ const spot=e=>{const b=document.elementFromPoint(e.clientX,e.clientY)?.closest?.('.bx');if(!b||!svg.contains(b))return null;const i=+b.dataset.i,box=L.boxes.find(x=>x.i==i),y=(e.clientY-svg.getBoundingClientRect().y-D.y)/D.k-box.y;return{i,b,t:m.tables[i],c:y<TOP?null:box.show[Math.floor((y-TOP)/LINE)]||null}};
+ const unpull=()=>{pull?.line?.remove();g.querySelector('.drop')?.classList.remove('drop');const p=pull;pull=null;return p};
+ const tug=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.x-D.x)/D.k,y=(e.clientY-r.y-D.y)/D.k,s=spot(e);if(!pull.line){pull.line=document.createElementNS(svg.namespaceURI,'path');pull.line.setAttribute('class','pull');g.append(pull.line)}
+  pull.line.setAttribute('d',`M${pull.x} ${pull.y}L${x} ${y}`);g.querySelector('.drop')?.classList.remove('drop');if(s&&s.i!=pull.i&&!s.t.view)s.b.classList.add('drop')};const apart=()=>{const[a,b]=[...down.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+ svg.addEventListener('pointerdown',e=>{if(e.button||e.ctrlKey)return;if(!down.size)moved=false;down.set(e.pointerId,{x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY});if(down.size==2){gap=apart();moved=true;unpull()}else if(m.draft){const s=spot(e),b=s?.c&&!s.t.view&&L.boxes.find(x=>x.i==s.i);pull=b?{i:s.i,t:s.t,c:s.c,x:b.x+b.w,y:b.y+TOP+LINE*b.show.indexOf(s.c)+LINE/2}:null}});
+ svg.addEventListener('pointermove',e=>{const p=down.get(e.pointerId);if(!p){return}if(!moved&&Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<5)return;moved=true;if(!svg.hasPointerCapture(e.pointerId))svg.setPointerCapture(e.pointerId);if(pull)return tug(e);svg.classList.add('drag');
   D.x+=(e.clientX-p.x)/down.size;D.y+=(e.clientY-p.y)/down.size;p.x=e.clientX;p.y=e.clientY;D.auto=false;if(down.size==2){const n=apart(),[a,b]=[...down.values()],r=svg.getBoundingClientRect();if(gap)D.zoom(n/gap,(a.x+b.x)/2-r.x,(a.y+b.y)/2-r.y);gap=n}D.put()});
- const up=e=>{down.delete(e.pointerId);if(!down.size)svg.classList.remove('drag')};for(const n of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(n,up);
+ svg.addEventListener('pointerup',e=>{if(!pull?.line)return;const s=spot(e),p=unpull();if(s)designLink(p.t,p.c,s.t,s.c)});
+ const up=e=>{down.delete(e.pointerId);unpull();if(!down.size)svg.classList.remove('drag')};for(const n of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(n,up);
  svg.addEventListener('pointerleave',e=>{if(!moved)up(e);hot()});
  svg.addEventListener('click',e=>{if(moved){e.stopPropagation();moved=false}},true);
  svg.addEventListener('pointerover',e=>{if(!down.size)hot(e.target.closest('.bx'))});svg.addEventListener('focusin',e=>{const b=e.target.closest('.bx');hot(b);if(b?.matches(':focus-visible')){const r=b.getBoundingClientRect(),o=svg.getBoundingClientRect();if(r.x<o.x||r.right>o.right||r.y<o.y||r.bottom>o.bottom)D.see(+b.dataset.i)}});svg.addEventListener('focusout',()=>hot());
- svg.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const b=e.target.closest('.bx[data-a]'),to={ArrowLeft:[60,0],ArrowRight:[-60,0],ArrowUp:[0,60],ArrowDown:[0,-60]}[e.key];
-  if(b&&(e.key=='Enter'||e.key==' ')){e.preventDefault();e.stopPropagation();A.maptable(b)}else if(to){e.preventDefault();e.stopPropagation();D.x+=to[0];D.y+=to[1];D.auto=false;D.put()}else if(e.key=='+'||e.key=='='){e.preventDefault();D.zoom(1.25)}else if(e.key=='-'){e.preventDefault();D.zoom(.8)}else if(e.key=='0'){e.preventDefault();D.fit()}});
+ svg.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const b=e.target.closest('[data-a]'),to={ArrowLeft:[60,0],ArrowRight:[-60,0],ArrowUp:[0,60],ArrowDown:[0,-60]}[e.key];
+  if(b&&(e.key=='Enter'||e.key==' ')){e.preventDefault();e.stopPropagation();A[b.dataset.a](b)}else if(to){e.preventDefault();e.stopPropagation();D.x+=to[0];D.y+=to[1];D.auto=false;D.put()}else if(e.key=='+'||e.key=='='){e.preventDefault();D.zoom(1.25)}else if(e.key=='-'){e.preventDefault();D.zoom(.8)}else if(e.key=='0'){e.preventDefault();D.fit()}});
  el.lastChild.addEventListener('click',e=>{const z=e.target.closest('[data-z]')?.dataset.z;if(z=='fit')D.fit();else if(z)D.zoom(z=='in'?1.25:.8)});
  el.addEventListener('scroll',()=>{el.scrollTop=el.scrollLeft=0});
  D.eye=new ResizeObserver(()=>D.auto?D.fit():D.put());D.eye.observe(el);return D}
-function bigMap(){const h=$('bigmap');if(!h)return;const x=mapOf();if(!x){readMap();return}
- if(x.err)h.innerHTML=mapErr(x.err);else if(x.m)x.m.tables.length?show2(h,'big',x.id,x.m,()=>layAll(x.m)):h.innerHTML='<div class="none">This database has no tables yet.</div>';
- if(x.q&&DIA.big?.m==x.m&&!DIA.big.found)DIA.big.find(x.q)}
+// ---- Design mode ----
+// Changes to the diagram gather in a draft per database, see `design.js`. Nothing reaches the
+// database before it is applied, and what changes or deletes something is shown as SQL first
+const DZ={},drafted=id=>DZ[id]??={...design.fresh(),on:false};
+const nowMap=x=>x?.m&&drafted(x.id).on?x.dm??=design.drawn(x.m,drafted(x.id)):x?.m;
+const designSteps=(x,Z)=>design.steps(x.m,Z,lite());
+const designFrom=()=>{const h=$('zfrom'),x=mapOf(),a=x?.m&&drafted(x.id).on&&drafted(x.id).ai;if(h)h.innerHTML=a?`<div class="note">${I.ai}<p><b>${esc(a.who)} suggested this design.</b> ${esc(a.why)}</p></div>`:''};
+function designBar(x,Z){const l=designSteps(x,Z),n=l.length,off=Z.busy?'disabled':'',tables=l.filter(s=>s.change.do=='create_table').length;
+ if(!Z.on)return `<button id="zon" data-a="zon">Edit${n?` (${n})`:''}</button>`;
+ return (n?`<button id="zgo" class="go" data-a="zapply" ${off}>${Z.busy?Z.busy:!Z.ai&&design.onlyNew(l)?`Create ${plural(tables,'table')}`:`Review ${plural(n,'change')}`}</button><button id="zno" data-a="zdrop" ${off}>Discard</button>`:Z.ai?`<button id="zno" data-a="zdrop" ${off}>Discard</button>`:'')+`<button id="zon" data-a="zon" ${off}>Stop editing</button>`}
+// Tables stay where they were. New ones go to the right, and one that grew pushes others down
+function layDraft(x,m){const B=m.tables.map((_,i)=>boxOf(m,i,1/0)),old=(x.lay??=layAll(x.m,1/0)).boxes;let right=Math.max(0,...old.map(b=>b.x+b.w+90)),y=0;
+ B.forEach((b,i)=>{if(old[i]){b.x=old[i].x;b.y=old[i].y}else{b.x=right;b.y=y;y+=b.h+24}});
+ const put=[];for(const b of [...B].sort((a,b)=>a.y-b.y)){for(let hit;hit=put.find(p=>p.x<b.x+b.w&&b.x<p.x+p.w&&p.y<b.y+b.h+16&&b.y<p.y+p.h+16);)b.y=hit.y+hit.h+24;put.push(b)}
+ return{boxes:B,links:m.links}}
+function redesign(x,see){design.tidy(x.m,drafted(x.id));x.dm=null;if(mapOf()!=x||S.view!='map')return;draw();if(see){const i=nowMap(x).tables.findIndex(t=>t.key==see);if(i>=0)DIA.big?.see(i)}}
+const undoTable=(x,Z,key)=>{delete Z.tables[key];for(const l of['cut','indexes','less'])Z[l]=Z[l].filter(c=>c.key!=key);redesign(x)};
+// Edits something from the menu. If nothing comes of it, the diagram doesn't stay in editing
+async function editing(x,Z,f){if(Z.on)return f(nowMap(x));const now=()=>JSON.stringify([Z.tables,Z.links,Z.cut,Z.indexes,Z.less]),old=now();Z.on=true;x.dm=null;
+ try{await f(nowMap(x))}finally{if(DZ[x.id]==Z&&!Z.busy){if(now()==old){Z.on=false;x.dm=null}if(mapOf()==x&&S.view=='map')draw()}}}
+const soleKey=t=>{const k=t.columns.filter(c=>c.key);return!t.view&&k.length==1?k[0]:null};
+// Removes a link from the design. One that is in the database goes with the next changes
+function unlink(Z,m,l){if(l.made){Z.links=Z.links.filter(z=>z!=l.made);return true}
+ if(!l.name){toast('SQLite can’t take a link off a table.');return false}
+ const t=m.tables[l.from],was=Z.tables[t.key]?.was||t;Z.cut.push({key:t.key,table:{schema:was.schema,name:was.name},name:l.name});return true}
+// From a column to the key of the other table, also when it was dragged the other way around
+function designLink(ta,ca,tb,cb){const x=mapOf(),Z=x?.m&&drafted(x.id);if(!Z?.on||Z.busy||ta.key==tb.key&&(!cb||cb.cid==ca.cid))return;
+ if(ta.view||tb.view){toast('A view can’t be linked.');return}
+ if(cb&&!cb.key&&soleKey(ta)?.cid==ca.cid)[ta,ca,tb,cb]=[tb,cb,ta,ca];
+ const to=soleKey(tb);if(!to){toast(`${esc(shownAs(tb))} has no primary key of one column to link to.`);return}
+ if(ta.key==tb.key&&to.cid==ca.cid)return;
+ if(nowMap(x).links.some(l=>l.cids.length==1&&l.cids[0]==ca.cid&&nowMap(x).tables[l.from].key==ta.key)){toast(`${esc(ca.name)} already has a link. Click its line to remove it.`);return}
+ if(lite()&&!design.isNew(ca.cid)){toast('SQLite can only link a column when it is added. Add a new column to the table for this.');return}
+ const mine=Z.tables[ta.key]?.cols.find(c=>c.cid==ca.cid);if(mine&&!mine.was)mine.kind=to.kind;
+ Z.links.push({from:ta.key,col:ca.cid,to:tb.key,tcol:to.cid,del:'refuse'});redesign(x);toast('Linked. Click the line to change or remove it.')}
+// A table as the draft keeps it, with what the database says about it now
+async function tableNow(id,t){const a=await call({do:'about',id,table:which(t)});if(!/^(partitioned )?table$/i.test(a.facts.find(f=>f[0]=='Kind')?.[1]||'Table'))throw`${t.name} isn’t an ordinary table, so it can’t be changed here.`;
+ return{key:design.keyOf(t),was:{schema:t.schema,name:t.name},schema:t.schema,name:t.name,cols:a.columns.map(c=>{const old={name:c.name,kind:c.kind,def:c.default??'',req:!c.can_be_empty};return{...old,old,cid:'o:'+c.name,was:c.name,key:c.key,calc:c.computed!=null,counts:c.counts}})}}
+// Shows the design of an AI tool as a draft. It is changed, applied or discarded like one's own
+async function openDesign(a){const id=a.connection,mine=()=>S.db?.id==id&&S.view=='map'&&mapOf()?.m;
+ const own=()=>DZ[id]&&DZ[id].ai?.id!=a.id&&(DZ[id].busy||!design.empty(DZ[id]));
+ if(own()){toast(`You have another design open for ${esc(called(id))}. Apply or discard that one first.`);return}
+ if(S.db?.id!=id||!S.db.tables)await openDb(id);if(S.db?.id!=id||!S.db.tables)return;
+ leave();if(DZ[id]?.ai?.id==a.id){DZ[id].on=true;if(mapOf())mapOf().dm=null;go('map');return}
+ const read=readMap();go('map');await read;const x=mine(),m=x&&mapOf();if(!x)return;
+ try{const pg=kind(conn(id))=='PostgreSQL',known={};for(const t of design.needs(x,a.steps,pg))known[design.keyOf(t)]=await tableNow(id,t);
+  if(mapOf()!=m||!mine()||own())return;
+  const Z=design.fill(x,{...design.fresh(),on:true},a.steps,known,pg);if(design.empty(Z))throw'Everything in this design is already there.';
+  Z.ai={id:a.id,who:a.who,why:a.why};DZ[id]=Z;const first=nowMap(m);redesign(m,first.tables.find(t=>t.mark)?.key);waiting()}
+ catch(e){toast(esc(say(e)))}}
+// One change in words, and whether it takes something away
+function inWords(s){const c=s.change,t=esc(shownAs({schema:s.schema,name:s.table})),to=c.to?.table?esc(shownAs({schema:c.to.schema,name:c.to.table})+'.'+c.to.columns.join(', ')):'';
+ return({create_table:()=>[0,`New table ${t}`,esc(c.columns.map(c=>c.name).join(', '))],add_column:()=>[0,`New column ${esc(c.name)} in ${t}`,esc(c.kind)+(to?`, linked to ${to}`:'')],
+  change_column:()=>[1,`Change ${esc(c.column)} in ${t}`,[c.name!=null&&`New name ${esc(c.name)}`,c.kind!=null&&`type ${esc(c.kind)}`,c.required!=null&&(c.required?'required':'can be empty'),c.default!=null&&(c.default?`default ${esc(c.default)}`:'no default')].filter(Boolean).join(', ')],
+  drop_column:()=>[1,`Delete ${esc(c.column)} from ${t}`,'All its values go with it.'],add_link:()=>[0,`Link ${t}.${esc(c.columns.join(', '))} to ${to}`,({delete:'Deleting a row there deletes the linked rows too.',empty:'Deleting a row there empties the link.'})[c.to.on_delete]||''],
+  add_index:()=>[0,`New ${c.unique?'unique ':''}index on ${t}.${esc(c.columns.join(', '))}`,esc(c.name)+(c.unique?'. Repeated values are refused.':'')],drop_index:()=>[1,`Delete the index ${esc(c.name)} from ${t}`,'Searches that used it get slower.'],
+  drop_link:()=>[1,`Remove the link ${esc(c.name)} from ${t}`,''],rename_table:()=>[1,`Rename ${t} to ${esc(c.to)}`,'Programs that use the old name stop working.']})[c.do]?.()||[1,esc(c.do),'']}
+function paintDesign(a){const d=$('ask'),over=a.err||a.gone,left=S.wait.filter(w=>w.id!=a.id).length,f=d.contains(document.activeElement)&&document.activeElement.id;
+ d.innerHTML=`<div class="st"><h2 id="askh" tabindex="-1">${esc(a.who)} wants to change how ${esc(called(a.connection))} is built</h2><p>${over?'':'Nothing has changed yet.'}</p></div>
+ <div class="sb">${over?'<div class="note bad" role="alert"><p><b>This is no longer waiting. Nothing was changed.</b></p></div>':''}<blockquote><span>Its reason</span>${esc(a.why)}</blockquote>${over?'':`<ul class="facts">${a.steps.map(inWords).map(([bad,h,p])=>`<li class="${bad?'bad':''}">${bad?I.warn:I.info}<span><b>${h}</b>${p}</span></li>`).join('')}</ul><p class="hint">Look at it on the diagram, change what you like, and then apply it.</p>`}</div>
+ <div class="sf">${over?'<button id="askx" data-a="asklater">Close</button>':`<button class="go" id="askok" data-a="askdesign" ${a.early?'disabled':''}>Open on the diagram</button><button id="askno" data-a="askno">Reject</button><button class="quiet" id="askx" data-a="asklater">Decide later</button>`}<span class="hint" id="askleft">${left?left+' more waiting':''}</span></div>`;
+ if(d.open)((f&&d.querySelector('#'+CSS.escape(f)+':not(:disabled)'))||$('askh')).focus({preventScroll:true})}
+// The form for one table, new or not. It only changes the draft
+async function designTable(key,add){const d=S.db,x=mapOf(),Z=x?.m&&drafted(x.id);if(!Z||Z.busy)return;
+ const here=()=>S.db==d&&mapOf()==x&&S.view=='map'&&!$('sheet').open&&!$('ask').open,m=nowMap(x),t=key&&m.tables.find(t=>t.key==key),pg=kind(conn(d.id))=='PostgreSQL',s=lite();
+ if(t?.view){toast('Views can’t be changed here.');return}
+ let e=key?Z.tables[key]:{key:null,was:null,schema:pg?'public':null,name:'',count:true,cols:[{name:'id',kind:s?'INTEGER':'bigint',def:'',req:false,key:true},{name:'',kind:'',def:'',req:false,key:false}]};
+ if(!e)try{e=await tableNow(d.id,t)}catch(err){toast(esc(say(err)));return}
+ if(!here())return;
+ TO=m.tables.flatMap(t=>{const k=soleKey(t);return k?[{key:t.key,cid:k.cid,kind:k.kind,label:shownAs(t)+'.'+k.name}]:[]});
+ // Links of one column can be picked in its row. The others only show on the diagram
+ const linkOf=c=>key&&c.cid?m.links.find(l=>m.tables[l.from].key==key&&l.cids.length==1&&l.cids[0]==c.cid):null;
+ const toOf=c=>{const l=linkOf(c);if(!l)return'';const k=m.tables[l.to].key,is=TO.findIndex(t=>t.key==k&&t.cid==l.tcids[0]);return is>=0?is:TO.push({key:k,cid:l.tcids[0],kind:'',label:shownAs(m.tables[l.to])+'.'+l.theirs[0]})-1};
+ const first={'nt-name':e.name,'nt-schema':e.schema||'public','nt-count':!!e.count};e.cols.forEach((c,n)=>Object.assign(first,{[`c${n}-name`]:c.name,[`c${n}-kind`]:c.kind,[`c${n}-def`]:c.def,[`c${n}-req`]:c.req,[`c${n}-key`]:c.key,[`c${n}-to`]:toOf(c)}));
+ const extra=add&&e.cols.length;if(add)Object.assign(first,{[`c${extra}-name`]:'',[`c${extra}-kind`]:'',[`c${extra}-def`]:'',[`c${extra}-req`]:false,[`c${extra}-key`]:false,[`c${extra}-to`]:''});
+ const offOf=n=>{const c=e.cols[n];return[...(e.was?['key']:[]),...(!c?.was?[]:s?['kind','def','req','to']:[...(c.calc?['kind','def','req']:[]),...(c.counts?['def']:[]),...(c.key?['req']:[])])]};
+ const schemas=pg&&!e.was?[...new Set(['public',...m.tables.map(t=>t.schema||'public')])]:[],undo=key&&(Z.tables[key]||Z.cut.some(c=>c.key==key)||design.indexed(Z,key));
+ // Indexes that an AI tool suggested. Each can be left out
+ const ixs=key?[...Z.indexes.filter(i=>i.key==key).map(i=>[i,`Add ${i.unique?'unique ':''}index ${i.name} on ${i.cols.map(c=>t.columns.find(o=>o.cid==c)?.name).join(', ')}`]),...Z.less.filter(i=>i.key==key).map(i=>[i,`Delete index ${i.name}`])]:[];ixs.forEach((_,n)=>first['ix-'+n]=true);
+ if(add)setTimeout(()=>$(`c${extra}-name`)?.focus());
+ for(let v=first,err='';;){const l=rowsOf(v);
+  const got=await sheet(top2(e.was?`Edit ${esc(e.was.name)}`:'New table','This only changes the design.')+`<div class="sb">${err?`<div class="note bad" role="alert"><p><b>${esc(err)}</b></p></div>`:''}`+row('nt-name','Name',txt('nt-name',v['nt-name']))+(schemas.length>1?row('nt-schema','Schema',`<select id="nt-schema">${opts(schemas.map(s=>[s,s]),v['nt-schema'])}</select>`):'')+
+   (e.was?`<p class="hint">${s?'Greyed-out parts can’t be changed: SQLite can only rename or delete columns that are already there. To link this table to another one, press “Add column” and choose “Links to” there.':'Greyed-out parts can’t be changed here.'}</p>`:'')+
+   `<div class="scroll"><table class="ptab newt"><thead><tr><th>Column</th><th>Type</th><th>Default</th><th>Required</th><th>Primary key</th><th>Links to</th><th><span class="vh">Actions</span></th></tr></thead><tbody id="nt-rows" data-next="${Math.max(e.cols.length,...l.map(n=>+n+1))}" ${e.was?'data-nokey':''}>${l.map(n=>newRow(n,v,offOf(n),!!e.cols[n]?.was)).join('')}</tbody></table></div><datalist id="nt-kinds">${(KINDS[kind(conn(d.id))]||KINDS.MySQL).map(k=>`<option value="${k}">`).join('')}</datalist><div><button type="button" id="nt-add" data-a="ntadd">${I.plus}Add column</button></div><p class="hint">Write defaults as SQL, like 0 or 'new'.</p>`+
+   ixs.map(([,says],n)=>`<label class="optin"><input type="checkbox" id="ix-${n}" ${v['ix-'+n]?'checked':''}> ${esc(says)}</label>`).join('')+(s||e.was?'':`<label class="optin"><input type="checkbox" id="nt-count" ${v['nt-count']?'checked':''}> Number new rows automatically, if the primary key is one whole number</label>`)+'</div>'+foot('Done','go',undo?`<button type="button" class="quiet" data-a="zundo">${e.was?'Undo edits':'Remove from design'}</button>`:''));
+  if(!got||S.db!=d||mapOf()!=x||Z.busy)return;
+  if(got=='undo')return undoTable(x,Z,key);
+  v=got;const name=v['nt-name'].trim(),schema=schemas.length?v['nt-schema']||'public':e.schema;
+  const cols=rowsOf(v).map(n=>{const c=e.cols[n]||{};return{...c,name:v[`c${n}-name`].trim(),kind:v[`c${n}-kind`].trim(),def:v[`c${n}-def`].trim(),req:v[`c${n}-req`],key:v[`c${n}-key`],to:v[`c${n}-to`],n}}).filter(c=>c.was||c.name||c.kind||c.def||c.to!=='');
+  const kept=new Set(cols.map(c=>c.cid)),lost=e.cols.filter(c=>c.cid&&!kept.has(c.cid)),low=t=>t.toLowerCase(),twice=cols.find((c,i)=>cols.findIndex(o=>low(o.name)==low(c.name))<i);
+  const needed=key&&m.links.find(l=>m.tables[l.to].key==key&&m.tables[l.from].key!=key&&l.tcids.some(c=>lost.some(o=>o.cid==c)));
+  err=!name?'The table needs a name.':m.tables.some(t=>t.key!=key&&(t.schema||'')==(schema||'')&&(pg?t.name==name:low(t.name)==low(name)))?`There is already a table called “${name}”.`:!cols.length?'The table needs at least one column.':cols.some(c=>!c.name)?'Every column needs a name.':cols.some(c=>!c.kind&&!(s&&c.was))?'Every column needs a type.':twice?`Two columns are called “${twice.name}”.`:
+   needed?`${shownAs(m.tables[needed.from])} links to a column you removed. Remove that link first.`:s&&lost.some(c=>c.was&&linkOf(c))?'SQLite can’t delete a column that links to another table.':'';
+  if(err)continue;
+  const out=ixs.filter((_,n)=>!v['ix-'+n]).map(([i])=>i);for(const l of['indexes','less'])Z[l]=Z[l].filter(i=>!out.includes(i));
+  const k=key||'n:'+ ++Z.n,gone=[...(e.gone||[]),...lost.filter(c=>c.was).map(c=>c.was)];
+  for(const l of key?m.links:[])if(m.tables[l.from].key==key&&l.cids.some(c=>lost.some(o=>o.cid==c)))unlink(Z,m,l);
+  for(const c of cols){c.cid??='n:'+ ++Z.n;const l=linkOf(c),t=c.to===''?null:TO[c.to];if(l&&t&&m.tables[l.to].key==t.key&&l.tcids[0]==t.cid)continue;
+   if(l&&!unlink(Z,m,l))continue;if(t)Z.links.push({from:k,col:c.cid,to:t.key,tcol:t.cid,del:'refuse'})}
+  Z.tables[k]={...e,key:k,name,schema,gone,count:!!v['nt-count'],cols:cols.map(({to,n,...c})=>c)};redesign(x,key?null:k);return}}
+Object.assign(A,{
+ zon(){const x=mapOf();if(!x?.m)return;const Z=drafted(x.id);Z.on=!Z.on;x.dm=null;S.db.pop=null;draw();$('zon')?.focus();if(Z.on)toast('Click a table to edit it, or drag a column onto another table to link them. Right-click for more.')},
+ zopen(b){const t=nowMap(mapOf())?.tables[b.dataset.i];if(t)designTable(t.key)},
+ zundo(){close('undo')},
+ async zlink(b){const d=S.db,x=mapOf(),Z=x?.m&&drafted(x.id),m=nowMap(x),l=m?.links[b.dataset.v];if(!l||!Z.on||Z.busy)return;
+  const ends=[['refuse','Don’t allow it'],['delete','Delete the linked rows too'],['empty','Keep the rows and empty the link']];
+  const got=await sheet(top2('Link',esc(`${shownAs(m.tables[l.from])}.${l.columns.join(', ')} points to ${shownAs(m.tables[l.to])}.${l.theirs.join(', ')}`))+(l.made?`<div class="sb">${row('lk-del','If that row is deleted',`<select id="lk-del">${opts(ends,l.made.del)}</select>`)}</div>`+foot('Done','go','<button type="button" class="quiet" data-a="zundo">Remove link</button>'):lite()?'<div class="sb"><p>SQLite can’t take a link off a table. Deleting the linked column removes both.</p></div><div class="sf"><button type="button" data-a="shut">Close</button></div>':`<div class="sf"><button type="button" data-a="zundo">Remove link</button><button type="button" class="quiet" data-a="shut">Cancel</button></div>`));
+  if(!got||S.db!=d||mapOf()!=x||Z.busy)return;if(got=='undo'){if(unlink(Z,m,l))redesign(x)}else if(l.made)l.made.del=got['lk-del']},
+ async zdrop(){const x=mapOf(),d=S.db;if(!x?.m||drafted(x.id).busy)return;const n=designSteps(x,drafted(x.id)).length;
+  const ai=drafted(x.id).ai;if(!await sheet(top2('Discard this design?',(n?`${plural(n,'change')} that ${n==1?'isn’t':'aren’t'} in your database yet will be gone.`:'')+(ai?` ${esc(ai.who)} is told that you rejected it.`:''))+foot('Discard','go risk')))return;if(S.db!=d||mapOf()!=x||drafted(x.id).busy)return;
+  if(ai)run({do:'ai_reject',change:ai.id}).catch(()=>{});
+  DZ[x.id]={...design.fresh(),on:true};redesign(x)},
+ askdesign(){const a=S.ask;if(!a||a.busy||a.early||a.gone)return;later2.add(a.id);S.ask=null;$('ask').close();openDesign(a)},
+ async zapply(){const d=S.db,x=mapOf(),Z=x?.m&&drafted(x.id);if(!Z||Z.busy)return;const steps=designSteps(x,Z),ask={do:'alter_all',id:x.id,steps},ai=Z.ai,onlyNew=!ai&&design.onlyNew(steps);if(!steps.length)return;
+  const at=s=>({schema:s.schema,name:s.table}),unsaved=steps.find(s=>Object.keys(DR[tkey(x.id,at(s))]||{}).length);if(unsaved){toast(`Review or discard your unsaved changes in ${esc(unsaved.table)} first.`);return}
+  const busy=on=>{Z.busy=on;if(S.db==d&&S.view=='map')topBar()},trouble=e=>{const t=esc(say(e));if($('sheet').open||$('ask').open)return toast(t);sheet(top2(e?.kind=='unclear'?'It isn’t clear if this was saved':'The design wasn’t applied',t)+`<div class="sb"><p>${e?.kind=='unclear'?'Look at the diagram before you try again. Your design is kept.':'Nothing was changed, and your design is kept.'}</p></div><div class="sf"><button type="button" data-a="shut">Close</button></div>`)};
+  busy('Checking…');let r;
+  try{const plan=await call(ask);
+   // New tables take nothing away, so they don't need a look at the SQL
+   if(!onlyNew){if(S.db!=d||S.view!='map'||$('sheet').open||$('ask').open)return;
+    const lost=steps.filter(s=>s.change.do=='drop_column').map(s=>`${s.table}.${s.change.column}`),slow=steps.some(s=>s.change.do=='add_index'&&!steps.some(o=>o.change.do=='create_table'&&sameTable(at(o),at(s)))),renamed=steps.some(s=>s.change.do=='rename_table'||s.change.do=='change_column'&&s.change.name),each=/^(MySQL|MariaDB)$/.test(kind(conn(x.id)))&&plan.sql.length>1;
+    // Not `sok`: a shortcut must not approve this
+    const yes=await sheet(top2(`Apply ${plural(steps.length,'change')}?`,esc(called(x.id)))+`<div class="sb">${lost.length?`<div class="note bad"><p><b>This deletes ${esc(lost.join(', '))} and every value in ${lost.length==1?'it':'them'}.</b></p></div>`:''}<pre tabindex="0" aria-label="SQL that runs">${esc(plan.sql.join(';\n')+';')}</pre><p class="hint">${renamed?BREAKS+' ':''}${slow?'On a large table a new index can take a while, and saving to it may have to wait. ':''}${each?'This database saves each line on its own, so if one fails, those before it stay. ':'If one line fails, nothing is changed. '}This can’t be undone in Pairbase.</p></div><div class="sf"><button class="${lost.length?'go risk':'go'}" id="aok">Apply</button><button type="button" class="quiet" data-a="shut">Cancel</button></div>`);
+    if(!yes)return}
+   busy('Applying…');r=await call({...ask,approved:plan.sql,...(ai?{design:ai.id}:{})})}
+  catch(e){if(e?.kind=='unclear'&&MP==x)forgetMap();trouble(e);if(e?.kind=='unclear'&&S.db==d&&S.view=='map')draw();return}
+  finally{busy(false)}
+  DZ[x.id]={...design.fresh(),on:true};if(MP==x)forgetMap();
+  if(r.why!=null)sheet(top2('Only part of the design was applied',`${r.done} of ${r.sql.length} lines were saved, and then the database refused the next one.`)+`<div class="sb"><div class="note bad" role="alert"><p><b>${esc(say(r.why))}</b></p></div><p>These didn’t run:</p><pre tabindex="0" aria-label="SQL that didn’t run">${esc(r.sql.slice(r.done).join(';\n')+';')}</pre></div><div class="sf"><button type="button" data-a="shut">Close</button></div>`);
+  else toast(onlyNew?`${plural(steps.filter(s=>s.change.do=='create_table').length,'table')} created.`:'Design applied.');
+  if(S.db!=d)return;
+  // The table that was open may have other columns or another name now
+  if(d.t&&steps.some(s=>sameTable(at(s),d.t))){forgetProps();Object.assign(d,{t:null,page:null,count:null,tab:null})}
+  freshTables(d);if(S.view=='map')draw()}});
+function bigMap(){const h=$('bigmap');if(!h)return;designFrom();const x=mapOf();if(!x){readMap();return}
+ if(x.err)h.innerHTML=mapErr(x.err);else if(x.m){const m=nowMap(x);m.tables.length?show2(h,'big',x.id,m,()=>m.draft?layDraft(x,m):layAll(m)):h.innerHTML=`<div class="none"><p>This database has no tables yet.</p><button id="mnew" data-a="newtable">New table</button></div>`}
+ if(x.q&&DIA.big?.m==nowMap(x)&&!DIA.big.found)DIA.big.find(x.q)}
 document.addEventListener('input',e=>{if(e.target.id!='mq')return;const x=mapOf();x.q=e.target.value;DIA.big?.find(x.q)});
 document.addEventListener('keydown',e=>{if(e.target.id!='mq'||e.key!='Enter'||e.metaKey||e.ctrlKey)return;const i=DIA.big?.find(e.target.value);if(i!=null)$('big-'+i)?.focus({preventScroll:true})});
 // ---- The panel on the right ----
@@ -876,8 +1075,8 @@ document.addEventListener('keydown',e=>{if(e.target.id!='mq'||e.key!='Enter'||e.
 let PR=null;
 const forgetProps=()=>{if(PR?.job)halt(PR.job);PR=null};
 const pair2=(l,a)=>`<code>${esc(l[a].join(', '))}</code>`;
-const linkRow=l=>{const i=S.db.tables?.findIndex(t=>t.name==l.table&&(t.schema||'')==(l.schema||''))??-1,n=(l.schema&&l.schema!='public'?l.schema+'.':'')+l.table;
- return `<li>${pair2(l,'columns')}<span>${l.incoming?'is used by':'points to'}</span>${i<0?`<b>${esc(n)}</b>`:`<button data-a="table" data-v="${i}" title="Open ${esc(n)}">${esc(n)}</button>`}${pair2(l,'theirs')}</li>`};
+const linkRow=(l,end='')=>{const i=S.db.tables?.findIndex(t=>t.name==l.table&&(t.schema||'')==(l.schema||''))??-1,n=(l.schema&&l.schema!='public'?l.schema+'.':'')+l.table;
+ return `<li>${pair2(l,'columns')}<span>${l.incoming?'is used by':'points to'}</span>${i<0?`<b>${esc(n)}</b>`:`<button data-a="table" data-v="${i}" title="Open ${esc(n)}">${esc(n)}</button>`}${pair2(l,'theirs')}${end}</li>`};
 const lite=()=>typeOf(conn(S.db.id).to.link)=='SQLite';
 // Views, collections and tables that live elsewhere can only be looked at
 const canAlter=a=>!isMongo(S.db.id)&&!S.db.t.view&&/^(partitioned )?table$/i.test(a.facts.find(f=>f[0]=='Kind')?.[1]||'Table');
@@ -892,7 +1091,7 @@ function propsHtml(){const d=S.db,m=isMongo(d.id);if(PR?.err)return `<div class=
  return (PR.busy?`<div class="note" role="status"><p>${esc(PR.busy)}</p></div>`:'')+sec('Details',null,btn('rentable','ptr','Rename table'),`<dl class="factgrid">${f.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`)+
   (a.columns.length||can?sec(m?'Fields'+info('seenf','Fields','Seen in recent documents.'):'Columns',a.columns.length,btn('addcol','pac','Add column'),`<div class="scroll"><table class="ptab"><thead><tr><th>Name</th><th>Type</th>${m?'':'<th>Required</th><th>Default</th>'}${end}</tr></thead><tbody>${a.columns.map(col).join('')}</tbody></table></div>`):'')+
   (a.indexes.length||can?sec('Indexes'+(can?info('ixt','indexes','An index makes searching by its columns faster. A unique one also refuses repeated values.'):''),a.indexes.length,btn('addix','pai','Add index'),a.indexes.length?`<div class="scroll"><table class="ptab"><thead><tr><th>Name</th><th>Columns</th><th>Kind</th>${end}</tr></thead><tbody>${a.indexes.map(ix).join('')}</tbody></table></div>`:'<p class="hint">No indexes yet.</p>'):'')+
-  (a.links.length?sec('Links',a.links.length,'',`<ul class="lnks">${a.links.map(linkRow).join('')}</ul>`):'')+
+  (a.links.length||can?sec('Links'+(can?info('lkt','links','A link (foreign key) makes sure that a value exists in another table.'):''),a.links.length,btn('addlink','pal','Add link'),a.links.length?`<ul class="lnks">${a.links.map((l,i)=>linkRow(l,l.name&&!l.incoming?btn('droplink','lx-'+i,'Delete',i,'link '+l.name):'')).join('')}</ul>`:'<p class="hint">No links yet.</p>'):'')+
   (a.sql?sec('Table definition',null,'<button data-a="copyprops" id="copyprops">Copy SQL</button>',`<pre id="pansql" tabindex="0">${esc(a.sql.trim())}</pre>`):'')}
 // Shows what is known about the table, without losing the place on the page
 function paintProps(){const w=$('props');if(!w)return;const html=propsHtml();if(w.was==html)return;
@@ -917,26 +1116,48 @@ const txt=(id,v,hint='')=>`<input type="text" id="${id}" value="${esc(v??'')}" p
 const tick=(id,l,on)=>row(id,'',`<label class="optin"><input type="checkbox" id="${id}" ${on?'checked':''}> ${l}</label>`);
 const KINDS={PostgreSQL:['integer','bigint','numeric(10, 2)','text','varchar(255)','boolean','date','timestamptz','jsonb','uuid'],MySQL:['int','bigint','decimal(10,2)','varchar(255)','text','tinyint(1)','date','datetime','timestamp','json'],SQLite:['INTEGER','REAL','TEXT','BLOB','NUMERIC']};
 const kinds=v=>txt('al-kind',v,'Choose or type one').replace('<input','<input list="al-kinds"')+`<datalist id="al-kinds">${(KINDS[typeOf(conn(S.db.id).to.link)]||KINDS.MySQL).map(k=>`<option value="${k}">`).join('')}</datalist>`;
+const colForm=(v,key)=>row('al-name','Name',txt('al-name',v['al-name']))+row('al-kind','Type',kinds(v['al-kind']))+row('al-def','Default',txt('al-def',v['al-def'],NODEF.replaceAll("'",'&#39;')))+(key?'':tick('al-req','Required',v['al-req']));
+const unchanged=()=>{toast('Nothing was changed.')};
+// The columns of a new index, in their order. One that isn't chosen, or is there twice, is left out
+const ixPick=(i,now)=>`<select id="ik-${i}" aria-label="Column ${i+1}"><option value="">None</option>${opts((PR?.a?.columns||[]).map(c=>[c.name,c.name]),now)}</select>`;
+const ixCols=v=>[...new Set(Object.keys(v).filter(k=>/^ik-\d+$/.test(k)).sort((a,b)=>a.slice(3)-b.slice(3)).map(k=>v[k]).filter(Boolean))];
 // Changes how the table is built: fill in the form, read the exact SQL, run it.
-// What was typed comes back when the database says no
-async function alter(form,change,words){const d=S.db,t=d.t,x=PR;if(x?.busy)return;
- if(Object.keys(drafts()).length){toast('Review or discard your unsaved changes first.');return}
- const ask={do:'alter',id:d.id,table:which(t)},fail=e=>e&&`<div class="note bad" role="alert"><p><b>${esc(e)}</b></p></div>`;
+// What was typed comes back when the database says no. `make` is for a table that isn't there yet
+async function alter(form,change,words,make){const d=S.db,t=d.t,x=make?null:PR;if(x?.busy)return;
+ if(!make&&Object.keys(drafts()).length){toast('Review or discard your unsaved changes first.');return}
+ const ask={do:'alter',id:d.id,table:make?null:which(t)},fail=e=>e&&`<div class="note bad" role="alert"><p><b>${esc(e)}</b></p></div>`;
  for(let v={},err='';;){
-  if(form){const f=form(v),got=await sheet(top2(esc(f.h),esc(t.name))+`<div class="sb">${fail(err)}${f.body}</div>`+foot('Review'));if(!got||S.db!=d||d.t!=t)return;v=got}
-  const c=change(v);if(!c)return;
+  if(form){const f=form(v),got=await sheet(top2(esc(f.h),esc(make?called(d.id):t.name))+`<div class="sb">${fail(err)}${f.body}</div>`+foot('Review'));if(!got||S.db!=d||d.t!=t)return;v=got}
+  const c=change(v);if(!c)return;if(make)ask.table=make.at(v);
   let sql;try{sql=await call({...ask,change:c})}catch(e){err=say(e);if(form)continue;toast(esc(err));return}
   if(S.db!=d||d.t!=t||$('ask').open)return;
   // Not `sok`: a shortcut must not approve this
-  const w=words(c),yes=await sheet(top2(esc(w.h),esc(called(d.id)))+`<div class="sb">${w.bad?`<div class="note bad"><p><b>${w.bad}</b></p></div>`:''}<pre tabindex="0" aria-label="SQL that runs">${esc(sql.join(';\n')+';')}</pre><p class="hint">${w.p?w.p+' ':''}This can’t be undone in Pairbase.</p></div><div class="sf"><button class="${w.bad?'go risk':'go'}" id="aok">${w.ok}</button><button type="button" class="quiet" data-a="shut">Cancel</button></div>`);
+  const w=words(c,ask.table),yes=await sheet(top2(esc(w.h),esc(called(d.id)))+`<div class="sb">${w.bad?`<div class="note bad"><p><b>${w.bad}</b></p></div>`:''}<pre tabindex="0" aria-label="SQL that runs">${esc(sql.join(';\n')+';')}</pre><p class="hint">${w.p?w.p+' ':''}This can’t be undone in Pairbase.</p></div><div class="sf"><button class="${w.bad?'go risk':'go'}" id="aok">${w.ok}</button><button type="button" class="quiet" data-a="shut">Cancel</button></div>`);
   if(!yes)return;
   if(PR==x&&x){x.busy='Changing the table. This can take a while.';paintProps()}
-  try{await call({...ask,change:c,approved:sql})}catch(e){if(x)x.busy=null;paintProps();err=say(e);if(form&&e?.kind!='unclear'&&S.db==d&&d.t==t&&onProps())continue;toast(esc(err));if(e?.kind=='unclear'&&PR==x)A.reprops();return}
+  try{await call({...ask,change:c,approved:sql})}catch(e){if(x)x.busy=null;paintProps();err=say(e);if(form&&e?.kind!='unclear'&&S.db==d&&d.t==t&&(make||onProps()))continue;toast(esc(err));if(e?.kind=='unclear'&&PR==x)A.reprops();return}
   if(x)x.busy=null;forgetMap();toast(w.did);
+  if(make)return S.db==d&&make.then(ask.table);
   if(S.db!=d||!sameTable(d.t,t))return;
   // Columns may have gone, so searching and sorting start over
   const tab=d.tab,view=S.view;choose(c.do=='rename_table'?{...t,name:c.to}:{...t});d.tab=tab;S.view=view;
   if(x?.job)halt(x.job);PR={k:tkey(),a:x?.a};freshTables(d);await Promise.all([load(),readProps()]);return}}
+// What a link can point to: every table with a primary key of one column
+let TO=[];
+async function targets(){const d=S.db;let m=mapOf()?.m;if(!m)try{m=await call({do:'map',id:d.id})}catch(e){toast(esc(say(e)));return}
+ if(S.db!=d||$('sheet').open||$('ask').open)return;
+ TO=m.tables.flatMap(t=>{const k=t.columns.filter(c=>c.key);return!t.view&&k.length==1?[{schema:t.schema,table:t.name,column:k[0].name,kind:k[0].kind,label:shownAs(t)+'.'+k[0].name}]:[]});return TO}
+const linkTo=(i,del)=>{const t=i!==''&&TO[i];return t?{schema:t.schema,table:t.table,columns:[t.column],...(del?{on_delete:del}:{})}:null};
+const opts=(l,now)=>l.map(([v,n])=>`<option value="${esc(v)}" ${String(v)==String(now??'')?'selected':''}>${esc(n)}</option>`).join('');
+const toOpts=now=>opts(TO.map((t,i)=>[i,t.label]),now);
+// The columns of a new table. Each is a row, and its fields start with `c`, a number and a dash
+const newRow=(n,v={},off=[],was=false)=>{const no=k=>off.includes(k)?'disabled':'';const g=k=>v[`c${n}-${k}`],box=(k,hint,what,more='')=>`<td><input type="text" ${no(k)} id="c${n}-${k}" value="${esc(g(k)??'')}" placeholder="${hint}" aria-label="${what}" ${more} autocomplete="off" autocapitalize="off" spellcheck="false"></td>`,on=(k,what)=>`<td class="mid"><input type="checkbox" ${no(k)} id="c${n}-${k}" aria-label="${what}" ${g(k)?'checked':''}></td>`;
+ return `<tr data-n="${n}" ${was?'data-was':''}>${box('name','Name','Name')}${box('kind','Type','Type','list="nt-kinds"')}${box('def','None','Default')}${on('req','Required')}${on('key','Primary key')}<td><select id="c${n}-to" ${no('to')} aria-label="Links to"><option value="">Nothing</option>${toOpts(g('to'))}</select></td><td class="do"><button type="button" class="quiet" data-a="ntdel" aria-label="Remove this column" title="Remove this column">${I.x}</button></td></tr>`};
+const rowsOf=v=>Object.keys(v).flatMap(k=>/^c(\d+)-name$/.exec(k)?.[1]??[]);
+const newCols=v=>{const l=rowsOf(v).map(n=>({name:v[`c${n}-name`].trim(),kind:v[`c${n}-kind`].trim(),default:v[`c${n}-def`].trim()||null,required:v[`c${n}-req`],key:v[`c${n}-key`],to:linkTo(v[`c${n}-to`])})).filter(c=>c.name||c.kind||c.default||c.to),k=l.filter(c=>c.key);
+ if(k.length==1&&!k[0].default&&!k[0].to&&(lite()?/^integer$/i.test(k[0].kind):v['nt-count']&&/^(big|small|medium|tiny)?int(eger)?\b/i.test(k[0].kind)))k[0].counts=true;return l};
+// Linked columns need the same type on both sides
+document.addEventListener('change',e=>{const n=/^c(\d+)-to$/.exec(e.target.id)?.[1],t=n&&e.target.value!==''&&TO[e.target.value];if(t&&!e.target.closest('[data-was]'))$(`c${n}-kind`).value=t.kind});
 const inMap=()=>mapOf()?.m?.tables.findIndex(t=>sameTable(t,S.db.t))??-1;
 function picHtml(){const x=mapOf(),i=inMap();return `<div class="ph"><h2>Diagram</h2><button data-a="map" id="pwhole">Whole database</button></div>`+(x?.err?mapErr(x.err):!x?.m?(S.db.err&&!S.db.page?'':'<div class="bones" role="status" aria-label="Loading"><span><i></i><i></i><i></i></span></div>'):i<0?mapErr('This table isn’t in the diagram yet.'):(x.m.links.some(l=>l.from==i||l.to==i)?'':'<p class="hint">No links to other tables.</p>')+'<div id="smallmap"></div>')}
 function picture(){const h=$('smallmap'),x=mapOf();if(h&&x?.m)show2(h,'small',tkey(),x.m,()=>layNear(x.m,inMap()))}
@@ -954,7 +1175,46 @@ Object.assign(A,{
  },
  reprops(){forgetProps();panel()},
  pmap(){P.panel=P.panel=='map'?null:'map';keepP();panel()},
+ async newtable(){const d=S.db;if(S.view=='map'&&drafted(d.id).on)return designTable(null);if(!d?.tables||isMongo(d.id)||!await targets())return;
+  const pg=kind(conn(d.id))=='PostgreSQL',schemas=pg?[...new Set(['public',...d.tables.map(t=>t.schema||'public')])]:[],first={'c0-name':'id','c0-kind':lite()?'INTEGER':'bigint','c0-key':true,'c1-name':'','nt-count':true,'nt-schema':d.t?.schema||'public'};
+  const at=v=>({schema:pg?v['nt-schema']||'public':null,name:v['nt-name'].trim()});
+  await alter(v=>{const f=rowsOf(v).length?v:{...v,...first};return{h:'New table',body:row('nt-name','Name',txt('nt-name',f['nt-name']))+(schemas.length>1?row('nt-schema','Schema',`<select id="nt-schema">${opts(schemas.map(s=>[s,s]),f['nt-schema'])}</select>`):'')+
+    `<div class="scroll"><table class="ptab newt"><thead><tr><th>Column</th><th>Type</th><th>Default</th><th>Required</th><th>Primary key</th><th>Links to</th><th><span class="vh">Actions</span></th></tr></thead><tbody id="nt-rows">${rowsOf(f).map(n=>newRow(n,f)).join('')}</tbody></table></div><datalist id="nt-kinds">${(KINDS[kind(conn(d.id))]||KINDS.MySQL).map(k=>`<option value="${k}">`).join('')}</datalist><div><button type="button" id="nt-add" data-a="ntadd">${I.plus}Add column</button></div><p class="hint">Write defaults as SQL, like 0 or 'new'.</p>`+
+    (lite()?'':`<label class="optin"><input type="checkbox" id="nt-count" ${f['nt-count']?'checked':''}> Number new rows automatically, if the primary key is one whole number</label>`)}},
+   v=>({do:'create_table',columns:newCols(v)}),
+   (c,t)=>({h:`Create ${t.name}?`,p:c.columns.some(x=>x.key)?'':'Without a primary key, Pairbase can’t change the rows of this table later.',ok:'Create table',did:'Table created.'}),
+   {at,then:async t=>{await freshTables(d);if(S.db!=d)return;if(S.view=='map')return draw();M.props(d.tables.find(x=>x.name==t.name&&(!pg||(x.schema||'public')==t.schema))||{schema:t.schema,name:t.name,view:false,about:null})}})},
+ ntadd(){const b=$('nt-rows'),n=Math.max((+b.dataset.next||0)-1,...[...b.children].map(r=>+r.dataset.n))+1;b.dataset.next=n+1;b.insertAdjacentHTML('beforeend',newRow(n,{},'nokey' in b.dataset?['key']:[]));$(`c${n}-name`).focus()},
+ ntdel(b){b.closest('tr').remove();$('nt-add').focus()},
+ rentable(){const t=S.db.t;return alter(v=>({h:'Rename table',body:row('al-name','Name',txt('al-name',v['al-name']??t.name))}),
+  v=>{const to=v['al-name'].trim();return to==t.name?unchanged():{do:'rename_table',to}},
+  c=>({h:`Rename ${t.name} to ${c.to}?`,p:BREAKS,ok:'Rename table',did:'Table renamed.'}))},
+ addcol(){return alter(v=>({h:'Add column',body:colForm(v)+'<p class="hint">If the table already has rows, a required column usually needs a default.</p>'}),
+  v=>({do:'add_column',name:v['al-name'].trim(),kind:v['al-kind'].trim(),required:v['al-req'],default:v['al-def'].trim()||null}),
+  c=>({h:`Add ${c.name}?`,ok:'Add column',did:'Column added.'}))},
+ // Only what was changed is sent, so the rest stays as the database has it. SQLite can only
+ // rename a column, and how a calculated one is made can't be changed here
+ editcol(b){const c=PR?.a?.columns[b.dataset.v];if(!c)return;const only=lite()||c.computed!=null,was={'al-name':c.name,'al-kind':c.kind,'al-req':!c.can_be_empty,'al-def':c.default??''};
+  return alter(v=>{const f={...was,...v};return{h:only?'Rename column':'Edit column',body:only?row('al-name','Name',txt('al-name',f['al-name'])):colForm(f,c.key)}},
+   v=>{const is=k=>!only&&v[k]!==undefined&&(k=='al-req'?!c.key&&v[k]!=was[k]:v[k].trim()!=was[k].trim()),name=v['al-name'].trim(),x={...(name!=c.name?{name}:{}),...(is('al-kind')?{kind:v['al-kind'].trim()}:{}),...(is('al-req')?{required:v['al-req']}:{}),...(is('al-def')?{default:v['al-def'].trim()}:{})};
+    return Object.keys(x).length?{do:'change_column',column:c.name,...x}:unchanged()},
+   x=>({h:`Change ${c.name}?`,p:(x.kind!=null?'A new type can round or shorten values, or fail if they don’t fit. ':'')+(x.name!=null?BREAKS:''),ok:x.name!=null&&Object.keys(x).length==3?'Rename column':'Change column',did:'Column changed.'}))},
+ dropcol(b){const c=PR?.a?.columns[b.dataset.v];if(c)return alter(null,()=>({do:'drop_column',column:c.name}),()=>({h:`Delete ${c.name}?`,bad:`This deletes ${esc(c.name)} and every value in it.`,p:'Indexes and links that use it may go too, or stop it from being deleted.',ok:'Delete column',did:'Column deleted.'}))},
+ addix(){const t=S.db.t,cols=PR?.a?.columns||[];return alter(v=>{const l=ixCols(v);return{h:'Add index',body:row('ik-0','Columns',`<div id="ik-list">${(l.length?l:[cols.find(c=>!c.key)?.name]).map((c,i)=>ixPick(i,c)).join('')}</div><button type="button" id="ik-add" data-a="ixadd">${I.plus}Add column</button><p class="hint">It works best for searches that use the first column.</p>`)+row('al-name','Name',txt('al-name',v['al-name'],'Chosen for you if empty'))+tick('al-uniq','Unique: refuse repeated values',v['al-uniq'])}},
+  v=>{const columns=ixCols(v);return{do:'add_index',name:v['al-name'].trim()||[...[t.name,...columns].join('_')].slice(0,50).join('')+'_idx',columns,unique:v['al-uniq']}},
+  c=>({h:`Add ${c.name}?`,p:'On a large table this can take a while, and saving to it may have to wait.'+(c.unique?' It fails if there are repeated values already.':''),ok:'Add index',did:'Index added.'}))},
+ ixadd(){const n=$('ik-list').children.length;$('ik-list').insertAdjacentHTML('beforeend',ixPick(n,''));$('ik-'+n).focus()},
+ dropix(b){const x=PR?.a?.indexes[b.dataset.v];if(x)return alter(null,()=>({do:'drop_index',name:x.name}),()=>({h:`Delete ${x.name}?`,bad:x.unique?`Repeated values in ${esc(x.columns.join(', '))} are no longer refused.`:'',p:'No rows are deleted, but searches that used it get slower.',ok:'Delete index',did:'Index deleted.'}))},
+ // SQLite can't link a column that is there already, so it gets a new one
+ async addlink(){const l=await targets();if(!l)return;if(!l.length){toast('There is no table with a primary key of one column to link to.');return}
+  const s=lite(),cols=PR?.a?.columns.filter(c=>c.computed==null)||[],ends=[['refuse','Don’t allow it'],['delete','Delete the linked rows here too'],['empty','Keep the rows here and empty the link']];
+  await alter(v=>({h:'Add link',body:(s?row('lk-name','New column',txt('lk-name',v['lk-name'])):row('lk-col','Column',`<select id="lk-col">${opts(cols.map(c=>[c.name,`${c.name} (${c.kind})`]),v['lk-col']??cols.find(c=>!c.key)?.name)}</select>`))+row('lk-to','Points to',`<select id="lk-to">${toOpts(v['lk-to'])}</select>`)+row('lk-del','If that row is deleted',`<select id="lk-del">${opts(ends,v['lk-del'])}</select>`)+`<p class="hint">${s?'SQLite can only link a column when it is added, so this makes a new one.':'Both columns need the same type.'}</p>`}),
+   v=>{const to=linkTo(v['lk-to'],v['lk-del']);return s?{do:'add_column',name:v['lk-name'].trim(),kind:TO[v['lk-to']].kind||'INTEGER',to}:{do:'add_link',columns:[v['lk-col']],to}},
+   ()=>({h:'Add this link?',p:s?'':'It fails if rows already point to something that isn’t there.',ok:'Add link',did:'Link added.'}))},
+ droplink(b){const l=PR?.a?.links[b.dataset.v];if(l)return alter(null,()=>({do:'drop_link',name:l.name}),()=>({h:'Delete this link?',bad:`Values in ${esc(l.columns.join(', '))} are no longer checked against ${esc(l.table)}.`,p:'The column and its values stay.',ok:'Delete link',did:'Link deleted.'}))},
  map(){leave();go('map')},remap(){forgetMap();S.view=='map'?draw():panel()},
+ async savemap(b){const d=S.db,x=mapOf(),kind=b.dataset.v;d.pop=null;topBar();if(!x?.m)return;try{const s=sheetOf(x.m),bytes=kind=='png'?await pngOf(s):new TextEncoder().encode(new XMLSerializer().serializeToString(s.svg));if(await invoke('save_diagram',{name:dbAt(d.id)||called(d.id),kind,bytes:Array.from(bytes)}))toast('Diagram saved.')}catch(e){toast(esc(say(e)))}},
+ async copymap(){const x=mapOf();S.db.pop=null;topBar();if(!x?.m)return;try{await navigator.clipboard.writeText(mermaidOf(x.m));toast('Copied. Paste it into GitHub, Notion or an AI tool.')}catch{toast('Copying isn’t allowed here.')}},
  maptable(b){const t=mapOf()?.m?.tables[b.dataset.i];if(t)openTable(S.db.tables?.find(x=>sameTable(x,t))||{schema:t.schema,name:t.name,view:t.view,about:null})},
  async copyprops(){try{await navigator.clipboard.writeText(PR.a.sql.trim());toast('Copied.')}catch{toast('Copying isn’t allowed here.')}}});
 {const g=$('pgrip'),MIN=240,max=()=>Math.max(MIN,Math.min(560,Math.floor(innerWidth*.4))),now=()=>Math.round($('pane').getBoundingClientRect().width);let from=null;
@@ -1086,7 +1346,8 @@ document.addEventListener('input',e=>{const t=e.target;
   const c=S.con;if(c.busy||c.st||c.res||c.fp||c.err){stale();draw()}}});
 document.addEventListener('change',e=>{const t=e.target,d=S.db,i=t.dataset.i;if(t.closest('#ask')){const a=S.ask,c=t.dataset.c;if(c=='lasts')a.lasts=t.value;else if(c=='every')a.on=new Set(t.checked?a.list.keys():[]);else t.checked?a.on.add(+i):a.on.delete(+i);paintAsk();return}
  switch(t.dataset.c){
- case'level':run({do:'ai_level',id:i,level:t.value||null,every:!!t.dataset.every}).then(r=>{S.ai=r;if(S.view=='ai')draw()},e=>{toast(esc(say(e)));if(S.view=='ai')draw()});return;
+ case'design':run({do:'ai_design',id:i,on:t.checked}).then(r=>{S.ai=r;if(S.view=='ai')draw()},e=>{toast(esc(say(e)));if(S.view=='ai')draw()});return;
+  case'level':run({do:'ai_level',id:i,level:t.value||null,every:!!t.dataset.every}).then(r=>{S.ai=r;if(S.view=='ai')draw()},e=>{toast(esc(say(e)));if(S.view=='ai')draw()});return;
  case'mode':case'by':case'ssl':stale();S.con[t.dataset.c]=t.value;if(t.dataset.c=='mode')delete S.con.ssl;break;
  case'keep':S.con.keep=t.checked;break;
  case'alldb':stale();S.con.all=t.checked;break;
@@ -1104,5 +1365,6 @@ document.addEventListener('change',e=>{const t=e.target,d=S.db,i=t.dataset.i;if(
  case'every':S.rev.on=new Set(t.checked?S.rev.rows.keys():[]);break;
  default:return}draw()});
 (async()=>{S.con=fresh();paintTheme();sys.addEventListener('change',()=>{if(!P.theme)draw()});
- try{VERSION=await window.__TAURI__.app?.getVersion().catch(()=>'')||'';await Promise.all([refresh(),loadHist()]);draw('boot');window.__TAURI__.event.listen('ai',({payload:p})=>{if(p.saved){const e=p.saved;toast(`${esc(e.by.who)}: ${did(e).replace(/^./,c=>c.toLowerCase())}.`,e.id);reread(e)}waiting()}).then(waiting,()=>{});checkUpdate();setInterval(checkUpdate,6*3600e3)}catch(e){$('main').textContent=say(e)}})();
+ try{VERSION=await window.__TAURI__.app?.getVersion().catch(()=>'')||'';await Promise.all([refresh(),loadHist()]);draw('boot');window.__TAURI__.event.listen('ai',({payload:p})=>{if(p.saved?.design){const e=p.saved;toast(`${esc(e.who)} created ${e.tables.length>3?plural(e.tables.length,'table'):e.tables.map(esc).join(', ')} in ${esc(called(e.connection))}.`);if(S.db?.id==e.connection&&S.db.tables){freshTables(S.db);if(!$('sheet').open&&!drafted(S.db.id).busy){forgetMap();if(S.view=='map')draw()}}}
+  else if(p.saved){const e=p.saved;toast(`${esc(e.by.who)}: ${did(e).replace(/^./,c=>c.toLowerCase())}.`,e.id);reread(e)}waiting()}).then(waiting,()=>{});checkUpdate();setInterval(checkUpdate,6*3600e3)}catch(e){$('main').textContent=say(e)}})();
 }

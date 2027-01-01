@@ -74,7 +74,14 @@ impl Session<'_> {
                 let from: (String, i64) = (r.get(0)?, r.get(1)?);
                 if last.as_ref() != Some(&from) {
                     let (schema, table) = (String::new(), from.0.clone());
-                    about.links.push(Link { incoming, schema, table, columns: vec![], theirs: vec![] });
+                    about.links.push(Link {
+                        name: None,
+                        incoming,
+                        schema,
+                        table,
+                        columns: vec![],
+                        theirs: vec![],
+                    });
                     last = Some(from);
                 }
                 if let Some(link) = about.links.last_mut() {

@@ -18,7 +18,7 @@ use std::{
 
 use pairbase_core::{
     Action, Alter, Approved, Cell, Change, Connection, Database, Entry, Error, Image, Journal, Look, Page,
-    Place, Preview, RowChange,
+    Place, Preview, RowChange, Step,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -129,6 +129,16 @@ pub enum Request {
         #[serde(default)]
         approved: Option<Vec<String>>,
     },
+    /// The same for several changes at once, from the design of a diagram.
+    AlterAll {
+        id: String,
+        steps: Vec<Step>,
+        #[serde(default)]
+        approved: Option<Vec<String>>,
+        /// The design of an AI tool this started from.
+        #[serde(default)]
+        design: Option<Uuid>,
+    },
     /// Every table and how they link, for a diagram.
     Map {
         id: String,
@@ -184,6 +194,10 @@ pub enum Request {
         level: Option<Level>,
         #[serde(default)]
         every: bool,
+    },
+    AiDesign {
+        id: String,
+        on: bool,
     },
     AiRevoke {
         rule: Uuid,
@@ -577,6 +591,22 @@ impl App {
                 let work = timeout(WRITE, open.db.alter(at, &change, approved.as_deref())).await;
                 out(finished(work, &mut open)?)
             }
+            Request::AlterAll { id, steps, approved, design } => {
+                if approved.is_none() {
+                    let plan = async |db: &mut Database| db.alter_all(&steps, None).await;
+                    return Ok(out(self.read(&id, READ, stop, plan).await?));
+                }
+                let mut open = self.ready(&id, Duration::ZERO, stop).await?;
+                if let Some(design) = design {
+                    self.ai.design_starts(design);
+                }
+                let work = timeout(WRITE, open.db.alter_all(&steps, approved.as_deref())).await;
+                let done = finished(work, &mut open);
+                if let Some(design) = design {
+                    self.ai.design_ends(design, &done);
+                }
+                out(done?)
+            }
             Request::Map { id } => out(self.read(&id, READ, stop, async |db| db.map().await).await?),
             Request::Editor { id, sql, confirmed } => {
                 let mut open = self.ready(&id, IDLE, stop).await?;
@@ -636,6 +666,7 @@ impl App {
             Request::AiWaiting => self.ai_waiting(),
             Request::AiRules => self.ai_rules().await?,
             Request::AiLevel { id, level, every } => self.ai_level(id, level, every).await?,
+            Request::AiDesign { id, on } => self.ai_design(id, on).await?,
             Request::AiRevoke { rule } => self.ai_revoke(rule).await?,
             Request::AiLook { change } => self.ai_look(change)?,
             Request::AiApprove { change, rows, lasts } => self.ai_approve(change, rows, lasts).await?,
@@ -1365,7 +1396,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// A new file that only this user may read, since it holds their data.
-fn private(path: &Path) -> io::Result<fs::File> {
+pub fn private(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
