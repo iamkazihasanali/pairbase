@@ -20,7 +20,7 @@ mod ssh;
 mod ssl;
 mod words;
 
-pub use alter::Alter;
+pub use alter::{Alter, Built, LinkTo, NewColumn, OnDelete, Step};
 pub use browse::{Cell, Count, Field, Look, Page, PageRow, Sort, TableInfo, Target};
 pub use connection::{Connection, Place, Secret, SignIn, Ssh, Ssl, with_database};
 pub use dump::{About, ColumnInfo, Dumped, IndexInfo, Link};
@@ -327,7 +327,7 @@ impl Database {
         }
     }
 
-    /// Changes how a table is built. Without `approved` it only tells the SQL
+    /// Makes a table, or changes how one is built. Without `approved` it only tells the SQL
     /// this takes. With that same SQL as `approved`, it runs.
     ///
     /// There is no undo for this, so a person has to see the SQL in between.
@@ -337,11 +337,28 @@ impl Database {
         change: &Alter,
         approved: Option<&[String]>,
     ) -> Result<Vec<String>> {
-        change.check()?;
+        let step = Step { schema: schema.map(Into::into), table: table.into(), change: change.clone() };
+        Ok(self.alter_all(&[step], approved).await?.sql)
+    }
+
+    /// The same for several changes, in this order. Each is worked out from how
+    /// the database is now, so they name what is there by its name of now.
+    /// PostgreSQL and SQLite do all of them or none. MySQL and MariaDB can't
+    /// take anything back, so there it tells how far it got.
+    pub async fn alter_all(&mut self, steps: &[Step], approved: Option<&[String]>) -> Result<Built> {
+        if steps.is_empty() {
+            return Err(Error::BadChange("there is nothing to change".into()));
+        }
+        for (i, step) in steps.iter().enumerate() {
+            step.change.check(&step.table)?;
+            if matches!(step.change, Alter::CreateTable { .. }) && alter::made_before(steps, i) {
+                return Err(alter::taken(&step.table));
+            }
+        }
         match &mut self.0 {
-            Kind::Postgres(db) => db.alter((schema.unwrap_or("public"), table), change, approved).await,
-            Kind::Mysql(db) => db.alter(table, change, approved).await,
-            Kind::Sqlite(db) => db.alter(table, change, approved).await,
+            Kind::Postgres(db) => db.alter(steps, approved).await,
+            Kind::Mysql(db) => db.alter(steps, approved).await,
+            Kind::Sqlite(db) => db.alter(steps, approved).await,
             Kind::Mongo(_) => {
                 Err(Error::Unsupported("the structure".into(), "MongoDB doesn't keep one".into()))
             }

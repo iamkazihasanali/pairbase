@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use pairbase_core::{MapColumn, MapLink};
+
 use super::*;
 use crate::app::tests::{Memory, ask, test_db};
 
@@ -107,6 +109,57 @@ fn a_permission_covers_only_what_was_approved() {
 }
 
 #[test]
+fn describes_a_whole_database_by_name() {
+    let column = |name: &str, key| MapColumn { name: name.into(), kind: "int".into(), key };
+    let table = |schema: &str, name: &str, columns| MapTable {
+        schema: Some(schema.into()),
+        name: name.into(),
+        view: false,
+        columns,
+    };
+    let map = Schema {
+        tables: vec![
+            table("public", "orders", vec![column("id", true), column("who", false), column("total", false)]),
+            table("crm", "people", vec![column("id", true), column("age", false)]),
+        ],
+        links: vec![MapLink {
+            name: None,
+            from: 0,
+            to: 1,
+            columns: vec!["who".into()],
+            theirs: vec!["id".into()],
+        }],
+    };
+    let link = json!([{"from": "orders", "columns": ["who"], "to": "crm.people", "to_columns": ["id"]}]);
+    let names = |answer: &Value, i: usize| {
+        let columns = answer["tables"][i]["columns"].as_array().unwrap().clone();
+        columns.iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let whole = as_schema(&map, TEXT).unwrap();
+    assert_eq!((&whole["links"], &whole["note"]), (&link, &Value::Null));
+    assert_eq!(names(&whole, 0), ["id", "who", "total"]);
+    assert_eq!(whole["tables"][1]["schema"], "crm");
+    // Too much for one answer: the links are what matters.
+    let map = Schema {
+        tables: vec![
+            MapTable {
+                columns: (0..99)
+                    .map(|n| column(&format!("c{n}"), false))
+                    .chain(map.tables[0].columns.clone())
+                    .collect(),
+                ..map.tables[0].clone()
+            },
+            map.tables[1].clone(),
+        ],
+        ..map
+    };
+    let less = as_schema(&map, 1000).unwrap();
+    assert_eq!((names(&less, 0), names(&less, 1)), (vec!["id".into(), "who".into()], vec!["id".into()]));
+    assert!(less["links"] == link && less["note"].is_string());
+    assert!(as_schema(&map, 100).is_err());
+}
+
+#[test]
 fn warns_about_risky_changes() {
     assert!(!facts().risky());
     for risky in [
@@ -149,7 +202,7 @@ async fn nothing_is_shared_at_first_or_when_the_rules_are_damaged() {
     let shared = ai(&app, json!({"do": "list_connections"})).await.unwrap();
     assert_eq!(
         shared["connections"],
-        json!([{"connection": "Shop", "type": "PostgreSQL", "may_suggest_changes": false}])
+        json!([{"connection": "Shop", "type": "PostgreSQL", "may_suggest_changes": false, "may_suggest_designs": false}])
     );
     // It is kept, and goes away with the connection.
     let app = App::new(dir.path().into(), vault.clone()).unwrap();
@@ -200,7 +253,7 @@ async fn each_database_can_have_its_own_access() {
     let shared = ai(&app, json!({"do": "list_connections"})).await.unwrap();
     assert_eq!(
         shared["connections"],
-        json!([{"connection": "Shop / my shop", "type": "PostgreSQL", "may_suggest_changes": false}])
+        json!([{"connection": "Shop / my shop", "type": "PostgreSQL", "may_suggest_changes": false, "may_suggest_designs": false}])
     );
 
     // All of them, then some differently.
@@ -308,6 +361,10 @@ async fn reads_what_is_shared() {
     let (_dir, app, id) = shop("look").await;
     let tables = ai(&app, json!({"do": "list_tables", "connection": "Shop"})).await.unwrap();
     assert!(tables["tables"].as_array().unwrap().iter().any(|t| t["name"] == "app_ai_read"));
+    let whole = ai(&app, json!({"do": "describe_database", "connection": "Shop"})).await.unwrap();
+    let found = whole["tables"].as_array().unwrap().iter().find(|t| t["table"] == "app_ai_read").unwrap();
+    assert_eq!(found["columns"][0], json!({"name": "id", "type": "integer", "key": true}));
+    assert!(ai(&app, json!({"do": "describe_database", "connection": "Nope"})).await.is_err());
     let about = ai(&app, json!({"do": "describe_table", "connection": "Shop", "table": "app_ai_read"}))
         .await
         .unwrap();

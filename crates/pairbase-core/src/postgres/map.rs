@@ -50,7 +50,8 @@ impl Postgres {
                               ORDER BY u.place),
                         ARRAY(SELECT a.attname::text FROM unnest(f.confkey) WITH ORDINALITY u(num, place)
                               JOIN pg_catalog.pg_attribute a ON a.attrelid = f.confrelid AND a.attnum = u.num
-                              ORDER BY u.place)
+                              ORDER BY u.place),
+                        f.conname::text
                  FROM pg_catalog.pg_constraint f
                  WHERE f.contype = 'f' AND f.conparentid = 0
                        AND f.conrelid = ANY ($1) AND f.confrelid = ANY ($1)
@@ -61,7 +62,7 @@ impl Postgres {
         for r in links {
             let place = |i| places.get(&r.get::<_, u32>(i)).copied();
             if let (Some(from), Some(to)) = (place(0), place(1)) {
-                map.links.push(MapLink { from, to, columns: r.get(2), theirs: r.get(3) });
+                map.links.push(MapLink { name: r.get(4), from, to, columns: r.get(2), theirs: r.get(3) });
             }
         }
         Ok(map)

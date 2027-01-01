@@ -161,8 +161,8 @@ if [ "$what" = all ] || [ "$what" = mongo ]; then
   tests+=(--test mongo)
 fi
 if [ "$what" = all ]; then
-  if command -v node >/dev/null; then node --test crates/pairbase-app/tests/complete.test.mjs
-  else echo "Node.js is not installed, so the SQL suggestions are not tested" >&2; fi
+  if command -v node >/dev/null; then node --test crates/pairbase-app/tests/*.test.mjs
+  else echo "Node.js is not installed, so the SQL suggestions and Mermaid diagrams are not tested" >&2; fi
 fi
 cargo test -p pairbase-core "${tests[@]}"
 if [ "$what" = all ] || [ "$what" = postgres ]; then

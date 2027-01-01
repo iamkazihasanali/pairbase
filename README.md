@@ -21,7 +21,7 @@ For Windows and Ubuntu, take the installer from the [latest release](https://git
 
 ## A look inside
 
-**Every change takes the same path.** First you see each row before and after. Later you can take it back.
+**Review and undo row edits.** First you see each row before and after. Later you can take it back.
 
 <table>
 <tr>
@@ -65,6 +65,13 @@ For Windows and Ubuntu, take the installer from the [latest release](https://git
   <img alt="A diagram of seven tables in a sample shop database and the links between them" src="docs/screenshots/diagram-light.webp">
 </picture>
 
+**Edit the diagram, or let your AI draw it.** A draft shows what is new and what changes. Nothing reaches the database until you apply it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diagram-edit-dark.webp">
+  <img alt="A draft on the diagram, suggested by Claude Code: a new suppliers table linked from products, with nothing applied yet" src="docs/screenshots/diagram-edit-light.webp">
+</picture>
+
 All the data in these pictures is invented.
 
 ## What is in here
@@ -83,10 +90,11 @@ To build it yourself, `scripts/app.sh` makes `target/Pairbase.app` with Tauri 2 
 
 - **Connections.** Paste the database URL. Pairbase reads the type, server and SSL from it, and asks only for what it doesn't say. "Enter details manually" opens the full form instead, for SSH, certificates or a SQLite file. "Show all databases" lists every database on the server under one connection, so the URL doesn't have to name one. They start closed, and each is read only when you open it. AI tools only reach the ones you share with them. Saved ones show as tiles on the dashboard. "Test connection" tries everything without saving; SSH and SSL also have their own test. "Save" keeps new settings without connecting, for when the database can't be reached. A saved password is only sent to the server and user it was saved for.
 - **Browse.** Search all columns, filter with one or more conditions, sort by one or more columns, hide columns, and follow a link to the row it points to. The first 200 rows load at once, and more when you scroll to the end, up to 10,000. You can choose how many to load at a time.
-- **Properties.** Every table has two tabs: Data, with its rows, and Properties, with its size, columns, indexes, links to and from other tables, and the SQL that makes it (MongoDB shows the fields of recent documents). There you can rename the table, add, change and delete columns, and add and delete indexes. You see the exact SQL before anything runs, and only that SQL runs. These changes can't be undone in Pairbase. SQLite can't change the type, default or required setting of a column that is already there. AI tools can't change how a table is built.
-- **Diagram** (all but MongoDB). The button on the right edge draws the table on screen and the ones it links with. "Diagram" in the list draws the whole database. Drag to move, pinch or Ctrl-scroll to zoom, point at a table to bring out its links, and click it to open it.
+- **Properties.** The Data tab shows rows. Properties shows table size, columns, indexes, links and the table definition. MongoDB shows fields from recent documents. There you can rename the table, add, change and delete columns, add and delete indexes, and add and delete links to other tables. "New table" in the list or in the diagram's right-click menu makes one, with its columns, primary key and links. You see the exact SQL before anything runs, and only that SQL runs. These changes can't be undone in Pairbase. SQLite can't change the type, default or required setting of a column that is already there, can only link a new one, and can't delete a link. AI tools can only design tables if you allow it, see below.
+- **Diagram** (all but MongoDB). The button on the right edge draws the table on screen and the ones it links with. "Diagram" in the list draws the whole database. Drag to move, pinch or Ctrl-scroll to zoom, point at a table to bring out its links, and click it to open it. Right-click a table, a link or the empty space for everything you can do there. "Export" saves the whole diagram with every column as a PNG or SVG, or copies it as Mermaid text, which GitHub and Notion can draw.
+- **Editing the diagram.** "Edit" turns the diagram into a draft. Choosing an edit for a table or link from the right-click menu does the same. Click a table to rename it or edit its columns, right-click to add a table or a column, and drag a column onto another table to link them. Click a line to change or remove a link. Nothing reaches your database until you apply it. A design that only makes new tables is applied right away. One that changes or deletes anything that is already there shows all of its SQL first, and only that runs. PostgreSQL and SQLite apply all of a design or none of it. MySQL and MariaDB save each line on its own, so if one fails, Pairbase tells you which ones ran. The draft is kept until you close Pairbase. Existing tables can't be deleted here.
 - **Change.** Double-click a value, right-click a row or a column name for more, add a row, or press Select to choose rows to copy or delete. Nothing is saved until you have reviewed it, and "Changes" can undo it, with the same connection that made it. Closing the window with unsaved edits asks first.
-- **SQL query** (all but MongoDB). Choose **Query table** from Data or Properties to start with the first 100 rows. The editor keeps existing SQL and offers row and count queries for the current table. Only reads: the database itself refuses changes from there. `EXPLAIN` works too, and `SHOW` where the database has it. While you type, it suggests keywords, functions, tables, columns and joins along foreign keys, by the rules of the database you are in. Tab or Enter takes one, Escape closes the list and Ctrl+Space opens it. Open a value to see all of it.
+- **SQL query** (all but MongoDB). Choose the **SQL** tab or right-click a table and choose **SQL query**. Use **Data** to return to the rows. The editor keeps existing SQL and offers row and count queries for the current table. Reads run immediately. Review and confirm a single write or schema statement before it runs. Pairbase cannot undo raw SQL changes. AI tools have no access to this editor. `EXPLAIN` works too, and `SHOW` where the database has it. While you type, it suggests keywords, functions, tables, columns and joins along foreign keys, by the rules of the database you are in. Tab or Enter takes one, Escape closes the list and Ctrl+Space opens it. Open a value to see all of it.
 - **Lost connections.** Pairbase checks that a connection still answers before using it, and connects again if it doesn't. Anything slow has a Stop button, and a new search stops the one before it.
 - **Save as CSV or JSON.** Up to 10,000 rows for one file.
 - **Right-click** a table or database in the list. Refresh it, copy its name, see its properties, or save it as SQL with every row (all but MongoDB). Import a CSV or JSON file into a table (MongoDB takes only JSON), or truncate it: up to 10,000 rows, and both are reviewed first and can be undone. The SQL file leaves out functions, triggers and access rights; for SQLite it only leaves out virtual tables.
@@ -95,11 +103,12 @@ Passwords are kept in the Mac's keychain. Pairbase says so before it saves one, 
 
 ## AI access
 
-Claude Code, Claude Desktop, Codex, Antigravity and Cursor can read your databases and suggest changes through Pairbase. Under "AI access", connect the tool, then choose what it may do with each database: nothing (the default), only look, or suggest changes. If a connection shows every database on its server, set all of them at once, then change single ones under "Each database". Pairbase opens by itself when a tool needs it. Other tools that speak MCP can start `Pairbase.app/Contents/MacOS/Pairbase mcp`.
+Claude Code, Claude Desktop, Codex, Antigravity and Cursor can read your databases and suggest changes through Pairbase. Under "AI access", connect the tool, then choose what it may do with each database: nothing (the default), only look, or suggest changes. A tool that may look can also read the whole structure at once, for example to explain a database or draw its ER diagram. If a connection shows every database on its server, set all of them at once, then change single ones under "Each database". Pairbase opens by itself when a tool needs it. Other tools that speak MCP can start `Pairbase.app/Contents/MacOS/Pairbase mcp`.
 
 - **You decide.** When a tool suggests a change, Pairbase comes to the front and shows its reason, what can happen, and each row before and after (the first 200 if there are more). Deletes, changes to more than 10 rows, whole tables and emptied values are marked as risky. Nothing is saved until you approve it, and Changes can undo it.
 - **Once, today or always.** Approving for longer covers the same tool, database, table, action and columns, up to as many rows at a time as you approved (at least 10) and ten times that in an hour. Anything else asks again, and a change to a whole table always does. Changes saved this way still show up in Changes. Take a permission back under "AI access".
-- **What a tool can't do.** It has no way to approve, undo, run SQL or see how you connect. Suggestions wait for an hour, ten at most.
+- **Designing tables.** Off until you turn on "Let them design tables" for a connection where tools may suggest changes. Then a tool can create new tables without asking, and Pairbase tells you about it. Anything that changes or deletes what is already there opens as a draft on the diagram. You can edit that draft, and nothing runs before you have seen its SQL and applied it. New tables also ask if they have unusual types or defaults, share their name with a table in another schema, or come to more than 50 in an hour. The same goes for indexes: with a new table they are made at once, and on one that is already there you decide. Ask for what you need in your AI tool. It can't delete whole tables. Not for MongoDB.
+- **What a tool can't do.** It has no way to approve, undo, run SQL, delete a table or see how you connect. Suggestions wait for an hour, ten at most, and three designs.
 
 "Connect" adds Pairbase to the tool's own settings file and keeps a copy of the old one next to it. What you allow is kept in the keychain.
 
@@ -127,7 +136,7 @@ Not supported yet: SSH servers that want a second sign-in step, SSH certificates
 
 Undo records are kept on your computer. They contain copies of the changed rows, so only your user account can read them. They are encrypted with a key in your keychain, and you can delete them in Changes.
 
-## What it refuses
+## What the row editor refuses
 
 - Changes without a filter, unless all rows are asked for explicitly, and changes to more than 10,000 rows.
 - Changes in PostgreSQL, MySQL, MariaDB and SQLite that would also write to other tables or rows, for example cascading deletes and logging triggers.

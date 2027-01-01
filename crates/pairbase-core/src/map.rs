@@ -29,6 +29,8 @@ pub struct MapColumn {
 /// A foreign key, by the positions of its two tables.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapLink {
+    /// What the database calls it. SQLite doesn't tell.
+    pub name: Option<String>,
     pub from: usize,
     pub to: usize,
     pub columns: Vec<String>,

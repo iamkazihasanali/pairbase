@@ -61,6 +61,8 @@ pub struct IndexInfo {
 /// A foreign key, seen from one of its two tables.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Link {
+    /// What the database calls it. SQLite doesn't tell.
+    pub name: Option<String>,
     /// The other table points to this one.
     pub incoming: bool,
     /// Of the other table. Empty when there is only one, or it is the same database.

@@ -875,6 +875,10 @@ async fn changes_how_a_table_is_built() {
     s.build("people", json!({"do": "add_index", "name": "by_age", "columns": ["age", "id"], "unique": true}))
         .await
         .unwrap();
+    // Only an index of this table, and not its key.
+    s.db.execute_change("CREATE TABLE other (id int)").await.unwrap();
+    assert!(s.build("other", json!({"do": "drop_index", "name": "by_age"})).await.is_err());
+    assert!(s.build("people", json!({"do": "drop_index", "name": "people_pkey"})).await.is_err());
     let sql = s.build("people", json!({"do": "drop_index", "name": "by_age"})).await.unwrap();
     assert_eq!(sql, "DROP INDEX \"public\".\"by_age\"");
     let sql = s.build("people", json!({"do": "drop_index", "name": "people_code_key"})).await.unwrap();
@@ -889,6 +893,125 @@ async fn changes_how_a_table_is_built() {
 
     s.build("people", json!({"do": "rename_table", "to": "persons"})).await.unwrap();
     assert_eq!(s.dump("persons").await, "(1,Ann,old,a)\n(2,Bo,7,b)");
+}
+
+#[tokio::test]
+async fn makes_tables_and_links() {
+    let mut s = setup("").await;
+    let id = json!({"name": "id", "kind": "bigint", "key": true, "counts": true});
+    let make = async |s: &mut Setup, table: &str, columns: Value| {
+        let (at, change) = ((None, table), alter(json!({"do": "create_table", "columns": columns})));
+        let sql = s.db.alter(at, &change, None).await?;
+        assert!(s.db.about(Some(at)).await.is_err(), "looking made nothing");
+        assert!(s.db.alter(at, &change, Some(&["DROP TABLE x".to_owned()])).await.is_err());
+        s.db.alter(at, &change, Some(&sql)).await?;
+        Ok::<_, Error>(sql.join("; "))
+    };
+    let people = json!([id, {"name": "na\"me", "kind": "varchar(20)", "required": true, "default": "'new'"}]);
+    make(&mut s, "people", people.clone()).await.unwrap();
+    let to = json!({"table": "people", "columns": ["id"]});
+    let orders =
+        json!([id, {"name": "who", "kind": "bigint", "to": to}, {"name": "helper", "kind": "bigint"}]);
+    let sql = make(&mut s, "orders", orders).await.unwrap();
+    assert!(sql.contains("FOREIGN KEY (\"who\") REFERENCES"), "{sql}");
+
+    let about = s.db.about(Some((None, "people"))).await.unwrap();
+    assert!(about.columns[0].key && about.columns[0].counts && !about.columns[1].can_be_empty);
+    assert_eq!(s.db.about(Some((None, "orders"))).await.unwrap().links.len(), 1);
+    // The name is taken, or the change makes no sense.
+    assert!(make(&mut s, "people", people).await.unwrap_err().to_string().contains("already"));
+    for bad in [
+        json!([]),
+        json!([{"name": "", "kind": "int"}]),
+        json!([{"name": "a", "kind": "int, b int"}]),
+        json!([{"name": "a", "kind": "bigint", "counts": true}]),
+        json!([{"name": "a", "kind": "int", "to": {"table": "people", "columns": []}}]),
+    ] {
+        assert!(make(&mut s, "bad", bad.clone()).await.is_err(), "{bad}");
+    }
+
+    let helped = json!({"table": "people", "columns": ["id"], "on_delete": "empty"});
+    let sql =
+        s.build("orders", json!({"do": "add_link", "columns": ["helper"], "to": helped})).await.unwrap();
+    assert!(sql.ends_with("ON DELETE SET NULL"), "{sql}");
+    s.build("orders", json!({"do": "add_column", "name": "third", "kind": "bigint", "to": to}))
+        .await
+        .unwrap();
+    // The types have to fit, and two sides need the same number of columns.
+    assert!(s.build("people", json!({"do": "add_link", "columns": ["na\"me"], "to": to})).await.is_err());
+    assert!(s.build("orders", json!({"do": "add_link", "columns": ["id", "who"], "to": to})).await.is_err());
+    let links = s.db.map().await.unwrap().links;
+    assert_eq!(links.len(), 3);
+
+    let links = s.db.about(Some((None, "orders"))).await.unwrap().links;
+    let third = links.iter().find(|l| l.columns == ["third"]).unwrap().name.clone().unwrap();
+    s.build("orders", json!({"do": "drop_link", "name": third})).await.unwrap();
+    assert!(s.build("orders", json!({"do": "drop_link", "name": "orders_pkey"})).await.is_err());
+    let about = s.db.about(Some((None, "orders"))).await.unwrap();
+    assert!(about.links.len() == 2 && about.columns.iter().any(|c| c.name == "third"));
+
+    // The database numbers the rows and watches the links.
+    s.db.execute_change("INSERT INTO people DEFAULT VALUES").await.unwrap();
+    s.db.execute_change("INSERT INTO orders (who) VALUES (1)").await.unwrap();
+    assert!(s.db.execute_change("INSERT INTO orders (who) VALUES (9)").await.is_err());
+    assert!(s.db.execute_change("DELETE FROM people").await.is_err());
+}
+
+fn steps(v: Value) -> Vec<Step> {
+    serde_json::from_value(v).unwrap()
+}
+
+#[tokio::test]
+async fn applies_a_whole_design() {
+    let mut s = setup(
+        "CREATE TABLE people (id bigint PRIMARY KEY, name varchar(20), old int);
+         INSERT INTO people VALUES (1, 'Ann', 5)",
+    )
+    .await;
+    let all = steps(json!([
+        {"table": "people", "change": {"do": "drop_column", "column": "old"}},
+        {"table": "people", "change": {"do": "change_column", "column": "name", "name": "title"}},
+        {"table": "pets", "change": {"do": "create_table", "columns": [
+            {"name": "id", "kind": "bigint", "key": true, "counts": true},
+            {"name": "owner", "kind": "bigint"}]}},
+        {"table": "pets", "change": {"do": "add_link", "columns": ["owner"], "to": {"table": "people", "columns": ["id"]}}},
+        {"table": "people", "change": {"do": "rename_table", "to": "persons"}}
+    ]));
+    let before = s.db.map().await.unwrap();
+    let plan = s.db.alter_all(&all, None).await.unwrap();
+    assert!(plan.done == 0 && plan.sql.len() == all.len());
+    // Only all of what was approved runs.
+    assert!(s.db.alter_all(&all, Some(&plan.sql[1..])).await.is_err());
+    assert!(s.db.alter_all(&[], None).await.is_err());
+    let twice = [all[2].clone(), all[2].clone()];
+    assert!(s.db.alter_all(&twice, None).await.unwrap_err().to_string().contains("already"));
+    assert_eq!(s.db.map().await.unwrap(), before);
+
+    let built = s.db.alter_all(&all, Some(&plan.sql)).await.unwrap();
+    assert!(built.done == all.len() && built.why.is_none());
+    let map = s.db.map().await.unwrap();
+    assert_eq!(map.tables.iter().map(|t| &*t.name).collect::<Vec<_>>(), ["persons", "pets"]);
+    assert_eq!(map.tables[0].columns.iter().map(|c| &*c.name).collect::<Vec<_>>(), ["id", "title"]);
+    assert_eq!((map.links[0].from, map.links[0].to, map.links[0].name.is_some()), (1, 0, true));
+    assert_eq!(s.dump("persons").await, "(1,Ann)");
+}
+
+#[tokio::test]
+async fn undoes_a_design_that_fails_halfway() {
+    let mut s = setup(
+        "CREATE TABLE people (id bigint PRIMARY KEY, name varchar(20), old int);
+         INSERT INTO people VALUES (1, 'Ann', 5)",
+    )
+    .await;
+    let all = steps(json!([
+        {"table": "pets", "change": {"do": "create_table", "columns": [{"name": "id", "kind": "int"}]}},
+        {"table": "people", "change": {"do": "add_index", "name": "no", "columns": ["missing"]}},
+        {"table": "people", "change": {"do": "drop_column", "column": "old"}}
+    ]));
+    let plan = s.db.alter_all(&all, None).await.unwrap();
+    let before = s.db.map().await.unwrap();
+    assert!(s.db.alter_all(&all, Some(&plan.sql)).await.is_err());
+    assert_eq!(s.db.map().await.unwrap(), before);
 }
 
 #[tokio::test]
